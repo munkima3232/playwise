@@ -3,29 +3,12 @@ import MediaPlayer from "./player/MediaPlayer";
 import type { PlaylistItem } from "./player/types";
 import { filesToPlaylist } from "./player/scanFolder";
 
-const SAMPLE_VIDEO: PlaylistItem = {
-  id: "sample-video",
-  kind: "video",
-  src: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-  title: "Sample MP4",
-  poster:
-    "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.jpg",
-};
-
-const SAMPLE_AUDIO: PlaylistItem = {
-  id: "sample-audio",
-  kind: "audio",
-  src: "https://interactive-examples.mdn.mozilla.net/media/cc0-audio/t-rex-roar.mp3",
-  title: "Sample MP3",
-  artist: "T-Rex",
-};
-
 const isLikelyMkv = (item: PlaylistItem) =>
   item.id.toLowerCase().endsWith(".mkv") ||
   item.src.toLowerCase().endsWith(".mkv");
 
 export default function App() {
-  const [playlist, setPlaylist] = useState<PlaylistItem[]>([SAMPLE_VIDEO]);
+  const [playlist, setPlaylist] = useState<PlaylistItem[]>([]);
   const [index, setIndex] = useState(0);
   const [query, setQuery] = useState("");
 
@@ -74,22 +57,18 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-full bg-player-bg p-8 flex flex-col items-center gap-6">
-      <h1 className="text-xl font-semibold">Media Player — Step 6 Demo</h1>
+    <div className="min-h-full bg-player-bg text-white p-6 md:p-8 flex flex-col items-center gap-6">
+      <header className="w-full max-w-5xl flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-lg bg-player-accent flex items-center justify-center font-bold">
+            ▶
+          </div>
+          <h1 className="text-xl font-semibold">PlayWise</h1>
+          <span className="text-xs text-white/40 ml-1">v0.1</span>
+        </div>
+      </header>
 
-      <div className="flex flex-wrap gap-2 justify-center">
-        <button
-          onClick={() => pickSingle(SAMPLE_VIDEO)}
-          className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm"
-        >
-          Sample MP4
-        </button>
-        <button
-          onClick={() => pickSingle(SAMPLE_AUDIO)}
-          className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm"
-        >
-          Sample MP3
-        </button>
+      <div className="w-full max-w-5xl flex flex-wrap gap-2 justify-center">
         <label className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm cursor-pointer">
           Open file
           <input
@@ -123,19 +102,26 @@ export default function App() {
         )}
       </div>
 
-      <div className="w-full max-w-3xl grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="md:col-span-2">
           {current ? (
-            <MediaPlayer key={current.id + index} item={current} />
+            <MediaPlayer
+              key={current.id + index}
+              item={current}
+              playlist={playlist}
+              index={index}
+              onIndexChange={(i) => setIndex(i)}
+            />
           ) : (
-            <div className="aspect-video bg-player-surface rounded-xl border border-white/10 flex items-center justify-center text-white/50">
-              Open a file or folder to begin
+            <div className="aspect-video bg-player-surface rounded-xl border border-white/10 flex flex-col items-center justify-center text-white/50 gap-2">
+              <div className="text-4xl opacity-30">▶</div>
+              <div className="text-sm">Open a file or folder to begin</div>
             </div>
           )}
 
           {current && isLikelyMkv(current) && (
             <div className="mt-2 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-3 py-2">
-              ⚠ This file is <b>.mkv</b> — most browsers cannot decode it natively. Convert to MP4 (e.g.{" "}
+              ⚠ This file is <b>.mkv</b> — most browsers cannot decode it natively. Convert to MP4 (
               <code className="text-amber-200">ffmpeg -i in.mkv -c copy out.mp4</code>) to play it here.
             </div>
           )}
@@ -179,9 +165,7 @@ export default function App() {
                       {realIndex + 1}. {it.title ?? it.id}
                     </span>
                     {isLikelyMkv(it) && (
-                      <span className="ml-auto text-[10px] text-amber-300">
-                        mkv
-                      </span>
+                      <span className="ml-auto text-[10px] text-amber-300">mkv</span>
                     )}
                   </button>
                 </li>
