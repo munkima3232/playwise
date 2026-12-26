@@ -1,26 +1,34 @@
 // ---------------------------------------------------------------------------
-// MediaPlayer — Step 5: minimal working player
-// Video (<video>) or audio (<audio>) depending on state.kind.
-// Full rewrite into sub-components happens in later steps.
+// MediaPlayer — Step 8
+// Icon control bar, fullscreen toggle, auto-hide controls, center play overlay
 // ---------------------------------------------------------------------------
 
-import { useEffect, useReducer, useRef } from "react";
-import { getSavedTime, saveTime, setLastPlayed } from "./progressStore";
-import { INITIAL_STATE, PlaylistItem } from "./types";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { INITIAL_STATE, PlaylistItem, LoopMode } from "./types";
 import { playerReducer } from "./playerReducer";
 import { useMediaElement } from "./useMediaElement";
-
-function formatTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
+import { getSavedTime, saveTime, setLastPlayed } from "./progressStore";
+import ProgressBar from "./ProgressBar";
+import {
+  PlayIcon,
+  PauseIcon,
+  SkipBackIcon,
+  SkipForwardIcon,
+  VolumeIcon,
+  MuteIcon,
+  LoopIcon,
+  LoopOneIcon,
+  FullscreenIcon,
+  ExitFullscreenIcon,
+  StopIcon,
+} from "./icons";
 
 interface MediaPlayerProps {
-  /** Initial item to load. */
   item?: PlaylistItem;
 }
+
+const AUTO_HIDE_MS = 2500;
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
 export default function MediaPlayer({ item }: MediaPlayerProps) {
   const [state, dispatch] = useReducer(playerReducer, undefined, () =>
@@ -39,10 +47,22 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
       : INITIAL_STATE
   );
 
+  const containerRef = useRef<HTMLDivElement>(null);
   const mediaRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
-  const commands = useMediaElement(mediaRef as unknown as React.RefObject<HTMLMediaElement>, state, dispatch);
+  const commands = useMediaElement(
+    mediaRef as unknown as React.RefObject<HTMLMediaElement>,
+    state,
+    dispatch
+  );
 
-  // --- Resume memory: restore saved time once metadata is loaded ---
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [speedOpen, setSpeedOpen] = useState(false);
+  const hideTimer = useRef<number | null>(null);
+
+  const isVideo = state.kind === "video";
+  const isPlaying = state.status === "playing";
+
+  // --- Resume memory --------------------------------------------------------
   const resumedForRef = useRef<string | null>(null);
   useEffect(() => {
     if (state.status !== "ready" && state.status !== "playing") return;
@@ -58,41 +78,123 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
     }
   }, [state.status, state.duration, state.src, state.currentIndex, state.playlist, commands]);
 
-  // --- Save current time periodically while playing & on pause ---
   useEffect(() => {
     if (state.status !== "playing") return;
     const id = state.playlist[state.currentIndex]?.id ?? state.src;
     if (!id) return;
-    const iv = window.setInterval(() => {
-      saveTime(id, state.currentTime);
-    }, 3000);
+    const iv = window.setInterval(() => saveTime(id, state.currentTime), 3000);
     return () => {
       window.clearInterval(iv);
       saveTime(id, state.currentTime);
     };
   }, [state.status, state.playlist, state.currentIndex, state.src, state.currentTime]);
 
+  // --- Fullscreen -----------------------------------------------------------
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(document.fullscreenElement === containerRef.current);
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
-  const isVideo = state.kind === "video";
-  const isPlaying = state.status === "playing";
+  const toggleFullscreen = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      void el.requestFullscreen();
+    }
+  }, []);
+
+  // --- Auto-hide controls ---------------------------------------------------
+  const showControls = useCallback(() => {
+    dispatch({ type: "SET_CONTROLS_VISIBLE", visible: true });
+    if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => {
+      if (state.status === "playing") {
+        dispatch({ type: "SET_CONTROLS_VISIBLE", visible: false });
+      }
+    }, AUTO_HIDE_MS);
+  }, [state.status]);
+
+  useEffect(() => {
+    if (state.status !== "playing") {
+      if (hideTimer.current) window.clearTimeout(hideTimer.current);
+      dispatch({ type: "SET_CONTROLS_VISIBLE", visible: true });
+    } else {
+      showControls();
+    }
+  }, [state.status, showControls]);
+
+  useEffect(() => {
+    return () => {
+      if (hideTimer.current) window.clearTimeout(hideTimer.current);
+    };
+  }, []);
+
+  const controlsVisible = state.controlsVisible || !isPlaying;
+
+  // --- Loop button ----------------------------------------------------------
+  const cycleLoop = () => {
+    const order: LoopMode[] = ["off", "one", "all"];
+    const idx = order.indexOf(state.loop);
+    const next = order[(idx + 1) % order.length];
+    dispatch({ type: "SET_LOOP", mode: next });
+  };
+
+  const loopTitle =
+    state.loop === "off" ? "Loop: off" : state.loop === "one" ? "Loop: one" : "Loop: all";
+
+  const skipBy = (delta: number) => {
+    const t = Math.min(Math.max(state.currentTime + delta, 0), state.duration || 0);
+    dispatch({ type: "SEEK", time: t });
+    commands.seek(t);
+  };
+
+  const stopPlayback = () => {
+    commands.pause();
+    commands.seek(0);
+    dispatch({ type: "SEEK", time: 0 });
+    dispatch({ type: "PAUSED" });
+  };
 
   return (
-    <div className="bg-player-surface rounded-xl overflow-hidden shadow-2xl border border-white/10">
-      {/* Title bar (visible for both video and audio) */}
-      <div className="px-4 py-2 bg-black/40 border-b border-white/10 flex items-center gap-2">
+    <div
+      ref={containerRef}
+      onMouseMove={showControls}
+      onMouseLeave={() => {
+        if (state.status === "playing") {
+          dispatch({ type: "SET_CONTROLS_VISIBLE", visible: false });
+        }
+      }}
+      className={`bg-player-surface rounded-xl overflow-hidden shadow-2xl border border-white/10 relative ${
+        isFullscreen ? "flex flex-col h-screen w-screen rounded-none" : ""
+      }`}
+    >
+      {/* Title bar */}
+      <div className="px-4 py-2 bg-black/40 border-b border-white/10 flex items-center gap-2 shrink-0">
         <span className="text-xs uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-white/70">
           {state.kind}
         </span>
-        <span className="font-medium truncate">
-          {state.title ?? "Untitled"}
-        </span>
+        <span className="font-medium truncate">{state.title ?? "Untitled"}</span>
         {state.artist && (
           <span className="text-sm text-white/60 truncate">— {state.artist}</span>
         )}
       </div>
 
-      {/* Surface: video or audio */}
-      <div className="relative bg-black aspect-video flex items-center justify-center">
+      {/* Surface */}
+      <div
+        className={`relative bg-black flex items-center justify-center ${
+          isFullscreen ? "flex-1" : "aspect-video"
+        }`}
+        onClick={() => {
+          if (state.status === "paused" || state.status === "ended") {
+            commands.togglePlay();
+          }
+        }}
+      >
         {isVideo ? (
           <video
             ref={mediaRef}
@@ -102,11 +204,7 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
           />
         ) : (
           <>
-            <audio
-              ref={mediaRef}
-              className="hidden"
-              preload="metadata"
-            />
+            <audio ref={mediaRef} className="hidden" preload="metadata" />
             <div className="flex flex-col items-center justify-center gap-3 p-8 text-center">
               {state.poster ? (
                 <img
@@ -120,7 +218,9 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
                 </div>
               )}
               <div>
-                <div className="font-semibold text-lg">{state.title ?? "Untitled"}</div>
+                <div className="font-semibold text-lg">
+                  {state.title ?? "Untitled"}
+                </div>
                 {state.artist && (
                   <div className="text-sm text-white/60">{state.artist}</div>
                 )}
@@ -129,7 +229,27 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
           </>
         )}
 
-        {/* Error banner */}
+        {state.status === "loading" && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div className="w-10 h-10 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+          </div>
+        )}
+
+        {(state.status === "paused" || state.status === "ended" || state.status === "ready") && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              commands.togglePlay();
+            }}
+            className="absolute inset-0 flex items-center justify-center bg-black/20 hover:bg-black/30 transition-colors"
+            aria-label="Play"
+          >
+            <div className="w-16 h-16 rounded-full bg-player-accent/90 hover:bg-player-accent flex items-center justify-center shadow-lg">
+              <PlayIcon width={30} height={30} />
+            </div>
+          </button>
+        )}
+
         {state.status === "error" && (
           <div className="absolute inset-x-4 bottom-4 bg-red-600/90 text-white text-sm px-4 py-2 rounded">
             {state.error ?? "Playback error"}
@@ -137,48 +257,68 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
         )}
       </div>
 
-      {/* Minimal controls */}
-      <div className="p-4 space-y-3">
-        {/* Progress */}
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-white/60 w-12 text-right tabular-nums">
-            {formatTime(state.currentTime)}
-          </span>
-          <input
-            type="range"
-            min={0}
-            max={state.duration || 0}
-            step={0.1}
-            value={state.currentTime}
-            onChange={(e) => {
-              const t = Number(e.target.value);
-              dispatch({ type: "SEEK", time: t });
-              commands.seek(t);
-            }}
-            className="flex-1 accent-player-accent"
-          />
-          <span className="text-xs text-white/60 w-12 tabular-nums">
-            {formatTime(state.duration)}
-          </span>
-        </div>
+      {/* Controls */}
+      <div
+        className={`absolute left-0 right-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-4 pt-10 pb-3 transition-opacity duration-300 ${
+          controlsVisible ? "opacity-100" : "opacity-0 pointer-events-none"
+        } ${isFullscreen ? "" : "rounded-b-xl"}`}
+      >
+        <ProgressBar
+          currentTime={state.currentTime}
+          duration={state.duration}
+          buffered={state.buffered}
+          onSeek={(t) => {
+            dispatch({ type: "SEEK", time: t });
+            commands.seek(t);
+          }}
+          onSeekStart={() => dispatch({ type: "SEEK_START" })}
+          onSeekEnd={() => dispatch({ type: "SEEK_END" })}
+        />
 
-        {/* Buttons + volume */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-1">
+          <button
+            onClick={() => skipBy(-10)}
+            className="p-2 rounded hover:bg-white/10"
+            title="Back 10s"
+            disabled={!state.src}
+          >
+            <SkipBackIcon />
+          </button>
+
           <button
             onClick={commands.togglePlay}
             disabled={!state.src || state.status === "loading"}
-            className="px-4 py-2 rounded bg-player-accent hover:bg-player-accentHover disabled:opacity-40 disabled:cursor-not-allowed font-medium"
+            className="p-2 rounded bg-player-accent hover:bg-player-accentHover disabled:opacity-40 disabled:cursor-not-allowed"
+            title={isPlaying ? "Pause" : "Play"}
           >
-            {isPlaying ? "Pause" : "Play"}
+            {isPlaying ? <PauseIcon /> : <PlayIcon />}
           </button>
 
-          <div className="flex items-center gap-2 ml-auto">
+          <button
+            onClick={stopPlayback}
+            className="p-2 rounded hover:bg-white/10"
+            title="Stop"
+            disabled={!state.src}
+          >
+            <StopIcon />
+          </button>
+
+          <button
+            onClick={() => skipBy(10)}
+            className="p-2 rounded hover:bg-white/10"
+            title="Forward 10s"
+            disabled={!state.src}
+          >
+            <SkipForwardIcon />
+          </button>
+
+          <div className="flex items-center gap-1 ml-2">
             <button
               onClick={() => commands.setMuted(!state.muted)}
-              className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-sm"
+              className="p-2 rounded hover:bg-white/10"
               title={state.muted ? "Unmute" : "Mute"}
             >
-              {state.muted || state.volume === 0 ? "🔇" : "🔊"}
+              {state.muted || state.volume === 0 ? <MuteIcon /> : <VolumeIcon />}
             </button>
             <input
               type="range"
@@ -187,17 +327,73 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
               step={0.01}
               value={state.muted ? 0 : state.volume}
               onChange={(e) => commands.setVolume(Number(e.target.value))}
-              className="w-24 accent-player-accent"
+              className="w-20 accent-player-accent"
               aria-label="Volume"
             />
           </div>
-        </div>
 
-        {/* Debug status line — remove in Step 9 */}
-        <div className="text-[11px] text-white/40 font-mono">
-          status={state.status} · time={state.currentTime.toFixed(1)} · dur=
-          {state.duration.toFixed(1)} · vol={state.volume.toFixed(2)}
-          {state.muted ? " (muted)" : ""}
+          <span className="ml-2 text-xs text-white/70 tabular-nums hidden lg:inline">
+            {Math.floor(state.currentTime / 60)}:
+            {Math.floor(state.currentTime % 60)
+              .toString()
+              .padStart(2, "0")}{" "}
+            /{" "}
+            {Math.floor(state.duration / 60)}:
+            {Math.floor(state.duration % 60)
+              .toString()
+              .padStart(2, "0")}
+          </span>
+
+          <div className="ml-auto flex items-center gap-1 relative">
+            <button
+              onClick={() => setSpeedOpen((v) => !v)}
+              className="px-2 py-1 rounded hover:bg-white/10 text-xs tabular-nums"
+              title="Playback speed"
+            >
+              {state.playbackRate}x
+            </button>
+            {speedOpen && (
+              <div
+                className="absolute bottom-full right-0 mb-1 bg-black/95 border border-white/15 rounded shadow-lg py-1 min-w-[80px]"
+                onMouseLeave={() => setSpeedOpen(false)}
+              >
+                {SPEEDS.map((s) => (
+                  <button
+                    key={s}
+                    onClick={() => {
+                      commands.setRate(s);
+                      setSpeedOpen(false);
+                    }}
+                    className={`block w-full text-left px-3 py-1 text-xs hover:bg-white/10 ${
+                      state.playbackRate === s ? "text-player-accent" : ""
+                    }`}
+                  >
+                    {s}x
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              onClick={cycleLoop}
+              className={`p-2 rounded hover:bg-white/10 ${
+                state.loop !== "off" ? "text-player-accent" : ""
+              }`}
+              title={loopTitle}
+            >
+              {state.loop === "one" ? <LoopOneIcon /> : <LoopIcon />}
+            </button>
+
+            {isVideo && (
+              <button
+                onClick={toggleFullscreen}
+                className="p-2 rounded hover:bg-white/10"
+                title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              >
+                {isFullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
