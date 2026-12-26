@@ -9,6 +9,7 @@ import { playerReducer } from "./playerReducer";
 import { useMediaElement } from "./useMediaElement";
 import { getSavedTime, saveTime, setLastPlayed } from "./progressStore";
 import ProgressBar from "./ProgressBar";
+import { useKeyboardShortcuts } from "./useKeyboardShortcuts";
 import {
   PlayIcon,
   PauseIcon,
@@ -21,16 +22,21 @@ import {
   FullscreenIcon,
   ExitFullscreenIcon,
   StopIcon,
+  NextIcon,
+  PrevIcon,
 } from "./icons";
 
 interface MediaPlayerProps {
   item?: PlaylistItem;
+  playlist?: PlaylistItem[];
+  index?: number;
+  onIndexChange?: (index: number) => void;
 }
 
 const AUTO_HIDE_MS = 2500;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export default function MediaPlayer({ item }: MediaPlayerProps) {
+export default function MediaPlayer({ item, playlist, index, onIndexChange }: MediaPlayerProps) {
   const [state, dispatch] = useReducer(playerReducer, undefined, () =>
     item
       ? {
@@ -61,6 +67,33 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
 
   const isVideo = state.kind === "video";
   const isPlaying = state.status === "playing";
+
+  const effPlaylist: PlaylistItem[] =
+    playlist && playlist.length > 0 ? playlist : state.playlist;
+  const effIndex = typeof index === "number" ? index : state.currentIndex;
+  const hasPrev = effIndex > 0;
+  const hasNext = effIndex >= 0 && effIndex < effPlaylist.length - 1;
+
+  const autoPlayRef = useRef(false);
+
+  const goNext = () => {
+    if (!hasNext) return;
+    autoPlayRef.current = true;
+    onIndexChange?.(effIndex + 1);
+  };
+  const goPrev = () => {
+    if (!hasPrev) return;
+    autoPlayRef.current = true;
+    onIndexChange?.(effIndex - 1);
+  };
+
+  // Auto-play when the new item becomes ready after advancing
+  useEffect(() => {
+    if (state.status !== "ready") return;
+    if (!autoPlayRef.current) return;
+    autoPlayRef.current = false;
+    commands.play();
+  }, [state.status, commands]);
 
   // --- Resume memory --------------------------------------------------------
   const resumedForRef = useRef<string | null>(null);
@@ -160,6 +193,29 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
     dispatch({ type: "PAUSED" });
   };
 
+  // Auto-advance when ended (loop "one" is handled by reducer replay)
+  const endedHandledRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (state.status !== "ended") return;
+    if (state.loop === "one") return;
+    if (!hasNext) return;
+    const key = `${effIndex}`;
+    if (endedHandledRef.current === key) return;
+    endedHandledRef.current = key;
+    autoPlayRef.current = true;
+    onIndexChange?.(effIndex + 1);
+  }, [state.status, state.loop, hasNext, effIndex, onIndexChange]);
+
+  // Keyboard shortcuts
+  useKeyboardShortcuts({
+    onTogglePlay: commands.togglePlay,
+    onSkip: skipBy,
+    onVolume: (d) => commands.setVolume(Math.min(Math.max(state.volume + d, 0), 1)),
+    onToggleMute: () => commands.setMuted(!state.muted),
+    onToggleFullscreen: toggleFullscreen,
+    isVideo,
+  });
+
   return (
     <div
       ref={containerRef}
@@ -244,7 +300,7 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
             className="absolute inset-0 flex items-center justify-center bg-black/20 hover:bg-black/30 transition-colors"
             aria-label="Play"
           >
-            <div className="w-16 h-16 rounded-full bg-player-accent/90 hover:bg-player-accent flex items-center justify-center shadow-lg">
+            <div className="w-16 h-16 rounded-full bg-player-accent hover:bg-player-accentHover text-black flex items-center justify-center shadow-lg">
               <PlayIcon width={30} height={30} />
             </div>
           </button>
@@ -277,6 +333,15 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
 
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-1">
           <button
+            onClick={goPrev}
+            className="p-2 rounded hover:bg-white/10 disabled:opacity-30"
+            title="Previous"
+            disabled={!hasPrev}
+          >
+            <PrevIcon />
+          </button>
+
+          <button
             onClick={() => skipBy(-10)}
             className="p-2 rounded hover:bg-white/10"
             title="Back 10s"
@@ -288,7 +353,7 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
           <button
             onClick={commands.togglePlay}
             disabled={!state.src || state.status === "loading"}
-            className="p-2 rounded bg-player-accent hover:bg-player-accentHover disabled:opacity-40 disabled:cursor-not-allowed"
+            className="p-2 rounded bg-player-accent hover:bg-player-accentHover text-black disabled:opacity-40 disabled:cursor-not-allowed"
             title={isPlaying ? "Pause" : "Play"}
           >
             {isPlaying ? <PauseIcon /> : <PlayIcon />}
@@ -310,6 +375,15 @@ export default function MediaPlayer({ item }: MediaPlayerProps) {
             disabled={!state.src}
           >
             <SkipForwardIcon />
+          </button>
+
+          <button
+            onClick={goNext}
+            className="p-2 rounded hover:bg-white/10 disabled:opacity-30"
+            title="Next"
+            disabled={!hasNext}
+          >
+            <NextIcon />
           </button>
 
           <div className="flex items-center gap-1 ml-2">

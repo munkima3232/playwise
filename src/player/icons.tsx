@@ -99,3 +99,17 @@ export const ExitFullscreenIcon = (p: IconProps) => (
     <polyline points="15 20 15 15 20 15" />
   </svg>
 );
+
+export const PrevIcon = (p: IconProps) => (
+  <svg {...base(p)} fill="currentColor" stroke="none">
+    <polygon points="19 20 9 12 19 4 19 20" />
+    <rect x="5" y="4" width="2" height="16" rx="0.5" />
+  </svg>
+);
+
+export const NextIcon = (p: IconProps) => (
+  <svg {...base(p)} fill="currentColor" stroke="none">
+    <polygon points="5 4 15 12 5 20 5 4" />
+    <rect x="17" y="4" width="2" height="16" rx="0.5" />
+  </svg>
+);
