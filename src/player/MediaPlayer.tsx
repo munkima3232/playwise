@@ -25,6 +25,7 @@ import {
   NextIcon,
   PrevIcon,
   PiPIcon,
+  MiniPlayerIcon,
 } from "./icons";
 
 interface MediaPlayerProps {
@@ -64,6 +65,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPiP, setIsPiP] = useState(false);
+  const [isMini, setIsMini] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
   const hideTimer = useRef<number | null>(null);
 
@@ -169,6 +171,10 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
     }
   }, [mediaRef]);
 
+  const toggleMini = useCallback(() => {
+    setIsMini((v) => !v);
+  }, []);
+
   // --- Auto-hide controls ---------------------------------------------------
   const showControls = useCallback(() => {
     dispatch({ type: "SET_CONTROLS_VISIBLE", visible: true });
@@ -195,7 +201,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
     };
   }, []);
 
-  const controlsVisible = state.controlsVisible || !isPlaying;
+  const controlsVisible = state.controlsVisible || !isPlaying || isMini;
 
   // --- Loop button ----------------------------------------------------------
   const cycleLoop = () => {
@@ -253,11 +259,16 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
           dispatch({ type: "SET_CONTROLS_VISIBLE", visible: false });
         }
       }}
-      className={`bg-player-surface rounded-xl overflow-hidden shadow-2xl border border-white/10 relative ${
-        isFullscreen ? "flex flex-col h-screen w-screen rounded-none" : ""
+      className={`bg-player-surface overflow-hidden shadow-2xl border border-white/10 relative ${
+        isMini
+          ? "fixed bottom-4 right-4 w-80 z-50 rounded-xl"
+          : isFullscreen
+          ? "flex flex-col h-screen w-screen rounded-none"
+          : "rounded-xl"
       }`}
     >
       {/* Title bar */}
+      {!isMini && (
       <div className="px-4 py-2 bg-black/40 border-b border-white/10 flex items-center gap-2 shrink-0">
         <span className="text-xs uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-white/70">
           {state.kind}
@@ -267,11 +278,12 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
           <span className="text-sm text-white/60 truncate">— {state.artist}</span>
         )}
       </div>
+      )}
 
       {/* Surface */}
       <div
         className={`relative bg-black flex items-center justify-center ${
-          isFullscreen ? "flex-1" : "aspect-video"
+          isMini ? "aspect-video" : isFullscreen ? "flex-1" : "aspect-video"
         }`}
         onClick={() => {
           if (state.status === "paused" || state.status === "ended") {
@@ -347,17 +359,19 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
           controlsVisible ? "opacity-100" : "opacity-0 pointer-events-none"
         } ${isFullscreen ? "" : "rounded-b-xl"}`}
       >
-        <ProgressBar
-          currentTime={state.currentTime}
-          duration={state.duration}
-          buffered={state.buffered}
-          onSeek={(t) => {
-            dispatch({ type: "SEEK", time: t });
-            commands.seek(t);
-          }}
-          onSeekStart={() => dispatch({ type: "SEEK_START" })}
-          onSeekEnd={() => dispatch({ type: "SEEK_END" })}
-        />
+        {!isMini && (
+          <ProgressBar
+            currentTime={state.currentTime}
+            duration={state.duration}
+            buffered={state.buffered}
+            onSeek={(t) => {
+              dispatch({ type: "SEEK", time: t });
+              commands.seek(t);
+            }}
+            onSeekStart={() => dispatch({ type: "SEEK_START" })}
+            onSeekEnd={() => dispatch({ type: "SEEK_END" })}
+          />
+        )}
 
         <div className="flex items-center gap-1 mt-1">
           <button
@@ -422,19 +436,31 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
             >
               {state.muted || state.volume === 0 ? <MuteIcon /> : <VolumeIcon />}
             </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={state.muted ? 0 : state.volume}
-              onChange={(e) => commands.setVolume(Number(e.target.value))}
-              className="w-14 accent-player-accent"
-              aria-label="Volume"
-            />
+            {!isMini && (
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={state.muted ? 0 : state.volume}
+                onChange={(e) => commands.setVolume(Number(e.target.value))}
+                className="w-14 accent-player-accent"
+                aria-label="Volume"
+              />
+            )}
           </div>
 
-          <span className="ml-2 text-xs text-white/70 tabular-nums hidden lg:inline">
+          {isMini && (
+            <button
+              onClick={toggleMini}
+              className="ml-auto p-1.5 rounded bg-white/10 hover:bg-white/20"
+              title="Exit mini player"
+            >
+              <ExitFullscreenIcon />
+            </button>
+          )}
+
+          {!isMini && (<span className="ml-2 text-xs text-white/70 tabular-nums hidden lg:inline">
             {Math.floor(state.currentTime / 60)}:
             {Math.floor(state.currentTime % 60)
               .toString()
@@ -444,8 +470,9 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
             {Math.floor(state.duration % 60)
               .toString()
               .padStart(2, "0")}
-          </span>
+          </span>)}
 
+          {!isMini && (
           <div className="ml-auto flex items-center gap-1 relative">
             <button
               onClick={() => setSpeedOpen((v) => !v)}
@@ -486,6 +513,16 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
               {state.loop === "one" ? <LoopOneIcon /> : <LoopIcon />}
             </button>
 
+            {isVideo && (
+              <button
+                onClick={toggleMini}
+                className={`p-1.5 rounded hover:bg-white/10 ${isMini ? "text-player-accent" : ""}`}
+                title={isMini ? "Exit mini player" : "Mini player"}
+              >
+                <MiniPlayerIcon />
+              </button>
+            )}
+
             {isVideo && "pictureInPictureEnabled" in document && document.pictureInPictureEnabled && (
               <button
                 onClick={togglePiP}
@@ -506,6 +543,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
               </button>
             )}
           </div>
+          )}
         </div>
       </div>
     </div>

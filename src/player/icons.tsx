@@ -120,3 +120,11 @@ export const PiPIcon = (p: IconProps) => (
     <rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none" />
   </svg>
 );
+
+export const MiniPlayerIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="3" y="4" width="18" height="14" rx="2" />
+    <rect x="12" y="12" width="6" height="4" rx="0.5" fill="currentColor" stroke="none" />
+    <polyline points="7 10 12 10 12 7" />
+  </svg>
+);
