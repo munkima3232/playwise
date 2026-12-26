@@ -24,6 +24,7 @@ import {
   StopIcon,
   NextIcon,
   PrevIcon,
+  PiPIcon,
 } from "./icons";
 
 interface MediaPlayerProps {
@@ -62,6 +63,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
   );
 
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPiP, setIsPiP] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
   const hideTimer = useRef<number | null>(null);
 
@@ -140,6 +142,32 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
       void el.requestFullscreen();
     }
   }, []);
+
+  // --- Picture-in-Picture (video only) --------------------------------------
+  useEffect(() => {
+    const el = mediaRef.current;
+    if (!el) return;
+    const onEnter = () => setIsPiP(true);
+    const onLeave = () => setIsPiP(false);
+    el.addEventListener("enterpictureinpicture", onEnter);
+    el.addEventListener("leavepictureinpicture", onLeave);
+    return () => {
+      el.removeEventListener("enterpictureinpicture", onEnter);
+      el.removeEventListener("leavepictureinpicture", onLeave);
+    };
+  }, [mediaRef]);
+
+  const togglePiP = useCallback(() => {
+    const el = mediaRef.current;
+    if (!el) return;
+    if (document.pictureInPictureElement) {
+      void document.exitPictureInPicture();
+    } else if (document.pictureInPictureEnabled) {
+      void el.requestPictureInPicture().catch(() => {
+        /* ignore if unsupported / blocked */
+      });
+    }
+  }, [mediaRef]);
 
   // --- Auto-hide controls ---------------------------------------------------
   const showControls = useCallback(() => {
@@ -331,10 +359,10 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
           onSeekEnd={() => dispatch({ type: "SEEK_END" })}
         />
 
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-1">
+        <div className="flex items-center gap-1 mt-1">
           <button
             onClick={goPrev}
-            className="p-2 rounded hover:bg-white/10 disabled:opacity-30"
+            className="p-1.5 rounded hover:bg-white/10 disabled:opacity-30"
             title="Previous"
             disabled={!hasPrev}
           >
@@ -343,7 +371,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
 
           <button
             onClick={() => skipBy(-10)}
-            className="p-2 rounded hover:bg-white/10"
+            className="p-1.5 rounded hover:bg-white/10"
             title="Back 10s"
             disabled={!state.src}
           >
@@ -353,7 +381,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
           <button
             onClick={commands.togglePlay}
             disabled={!state.src || state.status === "loading"}
-            className="p-2 rounded bg-player-accent hover:bg-player-accentHover text-black disabled:opacity-40 disabled:cursor-not-allowed"
+            className="p-1.5 rounded bg-player-accent hover:bg-player-accentHover text-black disabled:opacity-40 disabled:cursor-not-allowed"
             title={isPlaying ? "Pause" : "Play"}
           >
             {isPlaying ? <PauseIcon /> : <PlayIcon />}
@@ -361,7 +389,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
 
           <button
             onClick={stopPlayback}
-            className="p-2 rounded hover:bg-white/10"
+            className="p-1.5 rounded hover:bg-white/10"
             title="Stop"
             disabled={!state.src}
           >
@@ -370,7 +398,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
 
           <button
             onClick={() => skipBy(10)}
-            className="p-2 rounded hover:bg-white/10"
+            className="p-1.5 rounded hover:bg-white/10"
             title="Forward 10s"
             disabled={!state.src}
           >
@@ -379,7 +407,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
 
           <button
             onClick={goNext}
-            className="p-2 rounded hover:bg-white/10 disabled:opacity-30"
+            className="p-1.5 rounded hover:bg-white/10 disabled:opacity-30"
             title="Next"
             disabled={!hasNext}
           >
@@ -389,7 +417,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
           <div className="flex items-center gap-1 ml-2">
             <button
               onClick={() => commands.setMuted(!state.muted)}
-              className="p-2 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-white/10"
               title={state.muted ? "Unmute" : "Mute"}
             >
               {state.muted || state.volume === 0 ? <MuteIcon /> : <VolumeIcon />}
@@ -401,7 +429,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
               step={0.01}
               value={state.muted ? 0 : state.volume}
               onChange={(e) => commands.setVolume(Number(e.target.value))}
-              className="w-20 accent-player-accent"
+              className="w-14 accent-player-accent"
               aria-label="Volume"
             />
           </div>
@@ -458,10 +486,20 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
               {state.loop === "one" ? <LoopOneIcon /> : <LoopIcon />}
             </button>
 
+            {isVideo && "pictureInPictureEnabled" in document && document.pictureInPictureEnabled && (
+              <button
+                onClick={togglePiP}
+                className={`p-1.5 rounded hover:bg-white/10 ${isPiP ? "text-player-accent" : ""}`}
+                title={isPiP ? "Exit Picture-in-Picture" : "Picture-in-Picture"}
+              >
+                <PiPIcon />
+              </button>
+            )}
+
             {isVideo && (
               <button
                 onClick={toggleFullscreen}
-                className="p-2 rounded hover:bg-white/10"
+                className="p-1.5 rounded hover:bg-white/10"
                 title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
               >
                 {isFullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}

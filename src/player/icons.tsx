@@ -113,3 +113,10 @@ export const NextIcon = (p: IconProps) => (
     <rect x="17" y="4" width="2" height="16" rx="0.5" />
   </svg>
 );
+
+export const PiPIcon = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="3" y="4" width="18" height="14" rx="2" />
+    <rect x="12" y="11" width="7" height="5" rx="1" fill="currentColor" stroke="none" />
+  </svg>
+);
