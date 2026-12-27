@@ -110,3 +110,13 @@ export const INITIAL_STATE: PlayerState = {
   playlist: [],
   currentIndex: -1,
 };
+
+// Exposed by Electron preload (undefined in normal browser)
+declare global {
+  interface Window {
+    playwise?: {
+      remuxToMp4: (inputPath: string) => Promise<string>;
+      getPathForFile: (file: File) => string;
+    };
+  }
+}

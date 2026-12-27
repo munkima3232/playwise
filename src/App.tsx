@@ -14,6 +14,37 @@ export default function App() {
 
   const current = playlist[index];
 
+  const isElectron = typeof window !== "undefined" && !!window.playwise;
+
+  // When selecting an MKV inside Electron, remux it to a cached MP4 via ffmpeg
+  const handleSelect = async (i: number) => {
+    const item = playlist[i];
+    if (!item) return;
+
+    const isMkv =
+      item.id.toLowerCase().endsWith(".mkv") ||
+      item.src.toLowerCase().endsWith(".mkv");
+
+    if (isMkv && isElectron && window.playwise) {
+      try {
+        const mp4Path = await window.playwise.remuxToMp4(item.id);
+        const updated: PlaylistItem = {
+          ...item,
+          src: "file://" + mp4Path,
+        };
+        setPlaylist((prev) => {
+          const next = [...prev];
+          next[i] = updated;
+          return next;
+        });
+      } catch (err) {
+        console.error("MKV remux failed:", err);
+      }
+    }
+
+    setIndex(i);
+  };
+
   const filtered = useMemo(() => {
     if (!query.trim()) return playlist;
     const q = query.trim().toLowerCase();
@@ -33,8 +64,12 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     const kind = file.type.startsWith("audio/") ? "audio" : "video";
+    const realPath =
+      typeof window !== "undefined" && window.playwise?.getPathForFile
+        ? window.playwise.getPathForFile(file)
+        : (file as any)?.path;
     pickSingle({
-      id: file.name,
+      id: realPath || file.name,
       kind,
       src: URL.createObjectURL(file),
       title: file.name.replace(/\.[^.]+$/, ""),
@@ -46,6 +81,13 @@ export default function App() {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     const items = filesToPlaylist(files);
+    // In Electron, use webUtils.getPathForFile for the real absolute path
+    if (typeof window !== "undefined" && window.playwise?.getPathForFile) {
+      for (let i = 0; i < items.length; i++) {
+        const raw = window.playwise.getPathForFile(files[i]);
+        if (raw) items[i] = { ...items[i], id: raw };
+      }
+    }
     if (items.length === 0) {
       alert("No supported media files found in that folder.");
       return;
@@ -158,7 +200,7 @@ export default function App() {
               return (
                 <li key={it.id}>
                   <button
-                    onClick={() => setIndex(realIndex)}
+                    onClick={() => handleSelect(realIndex)}
                     className={`w-full text-left px-2 py-1.5 rounded text-sm truncate flex items-center gap-2 ${
                       active
                         ? "bg-player-accent/30 text-white"
