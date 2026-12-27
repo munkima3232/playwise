@@ -7,10 +7,13 @@ const isDev = !app.isPackaged;
 
 function createWindow() {
   const win = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    width: 1280,
+    height: 820,
+    minWidth: 800,
+    minHeight: 560,
     backgroundColor: "#141416",
     autoHideMenuBar: true,
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -97,6 +100,21 @@ ipcMain.handle("remux-to-mp4", async (_event, inputPath) => {
       });
     });
   });
+});
+
+ipcMain.on("win-minimize", (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  win?.minimize();
+});
+ipcMain.on("win-maximize", (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (!win) return;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+});
+ipcMain.on("win-close", (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  win?.close();
 });
 
 app.whenReady().then(() => {

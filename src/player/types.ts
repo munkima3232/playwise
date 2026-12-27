@@ -117,6 +117,9 @@ declare global {
     playwise?: {
       remuxToMp4: (inputPath: string) => Promise<string>;
       getPathForFile: (file: File) => string;
+      minimize: () => void;
+      maximize: () => void;
+      close: () => void;
     };
   }
 }

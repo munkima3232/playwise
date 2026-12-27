@@ -24,3 +24,22 @@
     scrollbar-width: none;
   }
 }
+
+
+@layer base {
+  body {
+    background-color: #121218;
+  }
+}
+
+
+/* Electron frameless window drag regions */
+.app-drag {
+  -webkit-app-region: drag;
+}
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+.app-no-drag * {
+  -webkit-app-region: no-drag;
+}

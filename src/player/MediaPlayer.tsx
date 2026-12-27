@@ -33,12 +33,13 @@ interface MediaPlayerProps {
   playlist?: PlaylistItem[];
   index?: number;
   onIndexChange?: (index: number) => void;
+  autoPlay?: boolean;
 }
 
 const AUTO_HIDE_MS = 2500;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export default function MediaPlayer({ item, playlist, index, onIndexChange }: MediaPlayerProps) {
+export default function MediaPlayer({ item, playlist, index, onIndexChange, autoPlay }: MediaPlayerProps) {
   const [state, dispatch] = useReducer(playerReducer, undefined, () =>
     item
       ? {
@@ -78,7 +79,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange }: Me
   const hasPrev = effIndex > 0;
   const hasNext = effIndex >= 0 && effIndex < effPlaylist.length - 1;
 
-  const autoPlayRef = useRef(false);
+  const autoPlayRef = useRef(Boolean(autoPlay));
 
   const goNext = () => {
     if (!hasNext) return;
