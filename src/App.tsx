@@ -3,6 +3,15 @@ import MediaPlayer from "./player/MediaPlayer";
 import TitleBar from "./player/TitleBar";
 import type { PlaylistItem } from "./player/types";
 import { filesToPlaylist } from "./player/scanFolder";
+import { ShuffleIcon } from "./player/icons";
+import {
+  getAllPlaylists,
+  createPlaylist,
+  deletePlaylist,
+  addToPlaylist,
+  setPlaylistItems,
+} from "./player/playlistStore";
+import type { SavedPlaylist } from "./player/playlistStore";
 
 const isLikelyMkv = (item: PlaylistItem) =>
   item.id.toLowerCase().endsWith(".mkv") ||
@@ -13,6 +22,12 @@ export default function App() {
   const [index, setIndex] = useState(0);
   const [query, setQuery] = useState("");
   const [autoPlay, setAutoPlay] = useState(false);
+  const [shuffle, setShuffle] = useState(false);
+  const originalOrderRef = useRef<PlaylistItem[] | null>(null);
+  const [savedPlaylists, setSavedPlaylists] = useState<SavedPlaylist[]>(() =>
+    getAllPlaylists()
+  );
+  const [addMenuFor, setAddMenuFor] = useState<string | null>(null);
 
   // Hover-to-reveal + pin state for playlist drawer
   const [pinned, setPinned] = useState(false);
@@ -21,6 +36,27 @@ export default function App() {
 
   const current = playlist[index];
   const isElectron = typeof window !== "undefined" && !!window.playwise;
+
+  // Handle "Open With" from OS: file path passed via Electron
+  useEffect(() => {
+    if (!isElectron || !window.playwise?.onOpenFile) return;
+    const off = window.playwise.onOpenFile((filePath) => {
+      const name = filePath.split(/[\\/]/).pop() || filePath;
+      const isAudio = /\.(mp3|m4a|wav|ogg|flac|aac)$/i.test(name);
+      const item: PlaylistItem = {
+        id: filePath,
+        kind: isAudio ? "audio" : "video",
+        src: "file://" + filePath,
+        title: name.replace(/\.[^.]+$/, ""),
+      };
+      setPlaylist([item]);
+      setIndex(0);
+      setAutoPlay(true);
+    });
+    return () => {
+      if (typeof off === "function") off();
+    };
+  }, [isElectron]);
 
   const showDrawer = pinned || hoveringEdge;
 
@@ -64,6 +100,119 @@ export default function App() {
 
     setAutoPlay(true);
     setIndex(i);
+  };
+
+  const refreshPlaylists = () => setSavedPlaylists(getAllPlaylists());
+
+  const handleNewPlaylist = () => {
+    const name = window.prompt("Playlist name:");
+    if (!name || !name.trim()) return;
+    createPlaylist(name.trim());
+    refreshPlaylists();
+  };
+
+  const handleSaveCurrent = () => {
+    if (playlist.length === 0) {
+      alert("Open a file or folder first.");
+      return;
+    }
+    const name = window.prompt("Save current playlist as:");
+    if (!name || !name.trim()) return;
+    const pl = createPlaylist(name.trim());
+    setPlaylistItems(pl.id, playlist);
+    refreshPlaylists();
+  };
+
+  const handleLoadSaved = (pl: SavedPlaylist) => {
+    if (pl.items.length === 0) {
+      alert("This playlist is empty.");
+      return;
+    }
+    setPlaylist(pl.items);
+    setIndex(0);
+    setQuery("");
+  };
+
+  const handleDeleteSaved = (id: string) => {
+    if (!window.confirm("Delete this saved playlist?")) return;
+    deletePlaylist(id);
+    refreshPlaylists();
+  };
+
+  const handleAddToPlaylist = (targetId: string, item: PlaylistItem) => {
+    addToPlaylist(targetId, item);
+    refreshPlaylists();
+    setAddMenuFor(null);
+  };
+
+  const handleAddToNewPlaylist = (item: PlaylistItem) => {
+    const name = window.prompt("New playlist name:");
+    if (!name || !name.trim()) return;
+    const pl = createPlaylist(name.trim());
+    addToPlaylist(pl.id, item);
+    refreshPlaylists();
+    setAddMenuFor(null);
+  };
+
+  const toggleShuffle = () => {
+    if (!shuffle) {
+      originalOrderRef.current = playlist;
+      if (playlist.length <= 1) {
+        setShuffle(true);
+        return;
+      }
+      const currentItem = playlist[index];
+      const rest = playlist.filter((_, i) => i !== index);
+      for (let i = rest.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [rest[i], rest[j]] = [rest[j], rest[i]];
+      }
+      const newList = [currentItem, ...rest];
+      setPlaylist(newList);
+      setIndex(0);
+      setShuffle(true);
+    } else {
+      const currentItem = playlist[index];
+      const restored = originalOrderRef.current ?? playlist;
+      const newIdx = restored.findIndex((it) => it.id === currentItem?.id);
+      setPlaylist(restored);
+      setIndex(newIdx >= 0 ? newIdx : 0);
+      originalOrderRef.current = null;
+      setShuffle(false);
+    }
+  };
+
+  const moveItem = (from: number, to: number) => {
+    if (to < 0 || to >= playlist.length) return;
+    const activeId = playlist[index]?.id;
+    const next = [...playlist];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setPlaylist(next);
+    // Keep the currently playing item selected
+    if (activeId) {
+      const newIdx = next.findIndex((it) => it.id === activeId);
+      if (newIdx >= 0) setIndex(newIdx);
+    }
+  };
+
+  const removeItem = (i: number) => {
+    const activeId = playlist[index]?.id;
+    const next = playlist.filter((_, idx) => idx !== i);
+    setPlaylist(next);
+    if (next.length === 0) {
+      setIndex(0);
+      return;
+    }
+    if (activeId) {
+      const newIdx = next.findIndex((it) => it.id === activeId);
+      if (newIdx >= 0) {
+        setIndex(newIdx);
+      } else {
+        // current item was removed — pick next available (clamped)
+        setIndex(Math.min(i, next.length - 1));
+      }
+    }
   };
 
   const onSingleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -130,9 +279,17 @@ export default function App() {
 
   return (
     <div
-      className="h-screen w-screen bg-[#141416] text-white flex flex-col overflow-hidden"
+      className="h-screen w-screen bg-[#141416] text-white flex flex-col overflow-hidden relative"
       onMouseMove={handleMouseMove}
     >
+      {/* Edge accent frame + corner glows */}
+      <div className="pointer-events-none absolute inset-0 z-0">
+        <div className="absolute inset-0 rounded-none border border-transparent [background:linear-gradient(135deg,rgba(250,204,21,0.35),rgba(56,189,248,0.35),rgba(250,204,21,0.10))_border-box] [-webkit-mask:linear-gradient(#000_0_0)_padding-box,linear-gradient(#000_0_0)] [-webkit-mask-composite:xor] [mask-composite:exclude] p-[1px]" />
+        <div className="absolute -top-24 -left-24 w-[360px] h-[360px] rounded-full bg-yellow-400/15 blur-[90px]" />
+        <div className="absolute -top-24 -right-24 w-[360px] h-[360px] rounded-full bg-sky-400/15 blur-[90px]" />
+      </div>
+
+      <div className="relative z-10 flex flex-col h-full w-full">
       <TitleBar />
 
       {/* Top bar */}
@@ -185,6 +342,19 @@ export default function App() {
               Clear
             </button>
           )}
+
+          <button
+            onClick={toggleShuffle}
+            className={`px-3 py-1.5 rounded-lg border text-sm font-medium flex items-center gap-2 ${
+              shuffle
+                ? "bg-player-accent/20 border-player-accent/50 text-player-accent"
+                : "bg-white/5 border-white/10 text-white/70 hover:bg-white/10"
+            }`}
+            title={shuffle ? "Shuffle: on" : "Shuffle: off"}
+          >
+            <ShuffleIcon width={16} height={16} />
+            Shuffle
+          </button>
 
           <button
             onClick={() => setPinned((v) => !v)}
@@ -268,6 +438,23 @@ export default function App() {
               : "translate-x-[380px] opacity-0 pointer-events-none"
           }`}
         >
+          {/* Now Playing mini card */}
+          {current && (
+            <div className="mb-2 rounded-lg border border-player-accent/30 bg-gradient-to-br from-player-accent/10 to-transparent p-2 flex items-center gap-2">
+              <div className="w-9 h-9 rounded-md bg-player-accent/20 text-player-accent flex items-center justify-center shrink-0 text-sm">
+                {current.kind === "audio" ? "♪" : "▶"}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] uppercase tracking-wider text-player-accent/80 font-semibold">
+                  Now playing · {current.kind}
+                </div>
+                <div className="text-xs text-white truncate" title={current.title ?? current.id}>
+                  {current.title ?? current.id}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs uppercase tracking-wider text-player-blue font-semibold">
               Playlist ({filtered.length}
@@ -280,6 +467,58 @@ export default function App() {
             >
               {pinned ? "Pinned" : "Pin"}
             </button>
+          </div>
+
+          {/* Saved playlists section */}
+          <div className="mb-2 rounded-lg border border-white/10 bg-white/[0.03] p-2">
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-[11px] uppercase tracking-wider text-player-accent font-semibold">
+                Saved playlists ({savedPlaylists.length})
+              </span>
+              <div className="flex gap-1">
+                <button
+                  onClick={handleNewPlaylist}
+                  className="text-[11px] px-2 py-0.5 rounded bg-player-accent/20 hover:bg-player-accent/30 text-player-accent border border-player-accent/40"
+                  title="New empty playlist"
+                >
+                  + New
+                </button>
+                <button
+                  onClick={handleSaveCurrent}
+                  className="text-[11px] px-2 py-0.5 rounded bg-player-blue/20 hover:bg-player-blue/30 text-player-blue border border-player-blue/40"
+                  title="Save current list as new playlist"
+                >
+                  Save current
+                </button>
+              </div>
+            </div>
+            {savedPlaylists.length === 0 ? (
+              <div className="text-[11px] text-white/35">
+                No saved playlists yet — click “Save current”.
+              </div>
+            ) : (
+              <ul className="space-y-1 max-h-32 overflow-auto no-scrollbar">
+                {savedPlaylists.map((pl) => (
+                  <li key={pl.id} className="flex items-center gap-1">
+                    <button
+                      onClick={() => handleLoadSaved(pl)}
+                      className="flex-1 text-left text-xs px-2 py-1 rounded hover:bg-white/5 text-white/80 truncate"
+                      title={`${pl.name} — ${pl.items.length} items`}
+                    >
+                      ▶ {pl.name}{" "}
+                      <span className="text-white/40">({pl.items.length})</span>
+                    </button>
+                    <button
+                      onClick={() => handleDeleteSaved(pl.id)}
+                      className="text-[10px] px-1.5 py-0.5 rounded hover:bg-red-500/20 text-red-300/70"
+                      title="Delete saved playlist"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <input
@@ -296,31 +535,101 @@ export default function App() {
               const active = realIndex === index;
               return (
                 <li key={it.id}>
-                  <button
-                    onClick={() => handleSelect(realIndex)}
-                    className={`w-full text-left px-2 py-1.5 rounded text-sm truncate flex items-center gap-2 ${
-                      active
-                        ? "bg-player-accent/30 text-white"
-                        : "hover:bg-white/5 text-white/80"
-                    }`}
-                    title={it.id}
-                  >
-                    <span className="text-[10px] uppercase px-1 rounded bg-white/10 text-white/60">
-                      {it.kind}
-                    </span>
-                    <span className="truncate">
-                      {realIndex + 1}. {it.title ?? it.id}
-                    </span>
-                    {isLikelyMkv(it) && (
-                      <span className="ml-auto text-[10px] text-amber-300">mkv</span>
+                  <div className="relative flex items-center gap-1">
+                    <button
+                      onClick={() => handleSelect(realIndex)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setAutoPlay(true);
+                        handleSelect(realIndex);
+                      }}
+                      title="Left-click: play · Right-click: play all from here"
+                      className={`flex-1 min-w-0 text-left px-2 py-1.5 rounded text-sm truncate flex items-center gap-2 ${
+                        active
+                          ? "bg-player-accent/30 text-white"
+                          : "hover:bg-white/5 text-white/80"
+                      }`}
+                    >
+                      <span className="text-[10px] uppercase px-1 rounded bg-white/10 text-white/60">
+                        {it.kind}
+                      </span>
+                      <span className="truncate">
+                        {realIndex + 1}. {it.title ?? it.id}
+                      </span>
+                      {isLikelyMkv(it) && (
+                        <span className="ml-auto text-[10px] text-amber-300">mkv</span>
+                      )}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setAddMenuFor(addMenuFor === it.id ? null : it.id);
+                      }}
+                      className="text-[11px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-player-accent/30 text-white/60 hover:text-player-accent shrink-0"
+                      title="Add to saved playlist"
+                    >
+                      +
+                    </button>
+                    <div className="flex flex-col shrink-0">
+                      <button
+                        onClick={() => moveItem(realIndex, realIndex - 1)}
+                        disabled={realIndex === 0}
+                        className="text-[9px] px-1 rounded bg-white/5 hover:bg-white/15 disabled:opacity-20 disabled:cursor-not-allowed text-white/60 leading-none"
+                        title="Move up"
+                      >
+                        ▲
+                      </button>
+                      <button
+                        onClick={() => moveItem(realIndex, realIndex + 1)}
+                        disabled={realIndex >= playlist.length - 1}
+                        className="text-[9px] px-1 rounded bg-white/5 hover:bg-white/15 disabled:opacity-20 disabled:cursor-not-allowed text-white/60 leading-none"
+                        title="Move down"
+                      >
+                        ▼
+                      </button>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeItem(realIndex);
+                      }}
+                      className="text-[11px] px-1.5 py-0.5 rounded bg-white/5 hover:bg-red-500/25 text-white/50 hover:text-red-300 shrink-0"
+                      title="Remove from playlist"
+                    >
+                      ×
+                    </button>
+                    {addMenuFor === it.id && (
+                      <div className="absolute right-0 top-full mt-1 z-20 bg-[#0e0e12] border border-white/15 rounded-lg shadow-xl p-1 min-w-[160px]">
+                        {savedPlaylists.length === 0 && (
+                          <div className="text-[11px] text-white/40 px-2 py-1">
+                            No playlists yet
+                          </div>
+                        )}
+                        {savedPlaylists.map((pl) => (
+                          <button
+                            key={pl.id}
+                            onClick={() => handleAddToPlaylist(pl.id, it)}
+                            className="block w-full text-left text-xs px-2 py-1 rounded hover:bg-white/10 text-white/80 truncate"
+                          >
+                            + {pl.name}
+                          </button>
+                        ))}
+                        <button
+                          onClick={() => handleAddToNewPlaylist(it)}
+                          className="block w-full text-left text-xs px-2 py-1 rounded hover:bg-player-accent/20 text-player-accent mt-1 border-t border-white/10 pt-1"
+                        >
+                          + New playlist…
+                        </button>
+                      </div>
                     )}
-                  </button>
+                  </div>
                 </li>
               );
             })}
           </ul>
         </aside>
       </main>
+      </div>
     </div>
   );
 }

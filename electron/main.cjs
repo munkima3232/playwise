@@ -5,6 +5,20 @@ const { execFile } = require("child_process");
 
 const isDev = !app.isPackaged;
 
+// Extract a file path passed via CLI (e.g. from "Open With")
+function getFileArg(argv) {
+  const args = argv.slice(1);
+  for (const a of args) {
+    if (!a) continue;
+    if (a.startsWith("-")) continue;
+    if (a === ".") continue;
+    // ignore the app path itself
+    if (a.endsWith("electron") || a.endsWith("playwise")) continue;
+    return a;
+  }
+  return null;
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1280,
@@ -21,11 +35,20 @@ function createWindow() {
     },
   });
 
+  const sendFileArg = () => {
+    const fileArg = getFileArg(process.argv);
+    if (fileArg && fs.existsSync(fileArg)) {
+      win.webContents.send("open-file", fileArg);
+    }
+  };
+
   if (isDev) {
     win.loadURL("http://localhost:5173/");
   } else {
     win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
   }
+
+  win.webContents.once("did-finish-load", sendFileArg);
 }
 
 // --- Lossless MKV -> MP4 remux via system ffmpeg ---

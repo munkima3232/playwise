@@ -10,6 +10,7 @@ export default function TitleBar() {
   return (
     <div
       className="app-drag h-9 w-full bg-[#101014] border-b border-white/5 flex items-center justify-between select-none shrink-0"
+      onContextMenu={(e) => e.preventDefault()}
     >
       <div className="flex items-center gap-2 px-3 text-xs text-white/60">
         <span className="w-4 h-4 rounded bg-player-accent text-black flex items-center justify-center text-[9px] font-bold">

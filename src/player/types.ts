@@ -120,6 +120,7 @@ declare global {
       minimize: () => void;
       maximize: () => void;
       close: () => void;
+      onOpenFile: (cb: (path: string) => void) => (() => void) | void;
     };
   }
 }

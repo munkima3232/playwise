@@ -6,4 +6,5 @@ contextBridge.exposeInMainWorld("playwise", {
   minimize: () => ipcRenderer.send("win-minimize"),
   maximize: () => ipcRenderer.send("win-maximize"),
   close: () => ipcRenderer.send("win-close"),
+  onOpenFile: (cb) => ipcRenderer.on("open-file", (_e, path) => cb(path)),
 });
