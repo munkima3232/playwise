@@ -62,12 +62,14 @@ export default function App() {
 
   // Convert the current MKV, however it was selected
   const remuxing = useRef(new Set<string>());
+  const [failedId, setFailedId] = useState<string | null>(null);
   useEffect(() => {
     if (!isElectron || !window.playwise || !current) return;
     const { id, src } = current;
     if (!id.toLowerCase().endsWith(".mkv") || src.endsWith(".mp4")) return;
     if (remuxing.current.has(id)) return;
     remuxing.current.add(id);
+    setFailedId(null);
     window.playwise
       .remuxToMp4(id)
       .then((mp4Path) => {
@@ -75,9 +77,18 @@ export default function App() {
           prev.map((it) => (it.id === id ? { ...it, src: "file://" + mp4Path } : it))
         );
       })
-      .catch((err) => console.error("MKV remux failed:", err))
+      .catch((err) => {
+        console.error("MKV remux failed:", err);
+        setFailedId(id);
+      })
       .finally(() => remuxing.current.delete(id));
   }, [isElectron, current?.id, current?.src]);
+
+  const converting =
+    isElectron &&
+    !!current &&
+    current.id.toLowerCase().endsWith(".mkv") &&
+    !current.src.endsWith(".mp4");
 
   const showDrawer = pinned || hoveringEdge;
 
@@ -396,6 +407,19 @@ export default function App() {
       <main className={`flex-1 min-h-0 flex items-stretch justify-center px-4 md:px-6 py-4 relative transition-[padding] duration-200 ${pinned ? "pr-[360px] md:pr-[380px]" : ""}`}>
         <div className="w-full max-w-[1300px] flex flex-col min-h-0">
           {current ? (
+            <>
+            {converting ? (
+              <div className="aspect-video w-full rounded-xl bg-black flex flex-col items-center justify-center gap-3 text-sm text-white/80">
+                {failedId === current?.id ? (
+                  <span>Could not convert this file.</span>
+                ) : (
+                  <>
+                    <div className="h-8 w-8 rounded-full border-2 border-white/20 border-t-yellow-400 animate-spin" />
+                    <span>Converting…</span>
+                  </>
+                )}
+              </div>
+            ) : (
             <MediaPlayer
               key={current.src + index}
               item={current}
@@ -407,6 +431,8 @@ export default function App() {
                 setIndex(i);
               }}
             />
+            )}
+            </>
           ) : (
             <div className="flex-1 min-h-0 rounded-2xl border border-white/10 bg-player-surface flex flex-col items-center justify-center gap-5 p-8 text-center">
               <div className="relative">
@@ -432,7 +458,7 @@ export default function App() {
             </div>
           )}
 
-          {current && isLikelyMkv(current) && (
+          {!isElectron && current && isLikelyMkv(current) && (
             <div className="mt-2 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-3 py-2">
               ⚠ This file is <b>.mkv</b> — most browsers cannot decode it natively. Convert to MP4 (
               <code className="text-amber-200">ffmpeg -i in.mkv -c copy out.mp4</code>) to play it here.
