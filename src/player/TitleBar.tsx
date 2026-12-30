@@ -17,7 +17,7 @@ export default function TitleBar() {
           ▶
         </span>
         <span className="font-medium text-white/80">PlayWise</span>
-        <span className="text-white/30">v0.1</span>
+        <span className="text-white/30">{__APP_VERSION__}</span>
       </div>
 
       <div className="app-no-drag flex items-center">
