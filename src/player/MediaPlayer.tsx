@@ -21,7 +21,6 @@ import {
   LoopOneIcon,
   FullscreenIcon,
   ExitFullscreenIcon,
-  StopIcon,
   NextIcon,
   PrevIcon,
   PiPIcon,
@@ -68,6 +67,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
   const [isPiP, setIsPiP] = useState(false);
   const [isMini, setIsMini] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const hideTimer = useRef<number | null>(null);
 
   const isVideo = state.kind === "video";
@@ -271,7 +271,13 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
       {/* Title bar */}
       {!isMini && (
       <div className="px-4 py-2 bg-black/40 border-b border-white/10 flex items-center gap-2 shrink-0">
-        <span className="text-xs uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/10 text-white/70">
+        <span
+          className={`text-xs uppercase tracking-wider px-1.5 py-0.5 rounded ${
+            state.kind === "audio"
+              ? "bg-player-blue/20 text-player-blue"
+              : "bg-player-accent/20 text-player-accent"
+          }`}
+        >
           {state.kind}
         </span>
         <span className="font-medium truncate">{state.title ?? "Untitled"}</span>
@@ -396,19 +402,10 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
           <button
             onClick={commands.togglePlay}
             disabled={!state.src || state.status === "loading"}
-            className="p-1.5 rounded bg-player-accent hover:bg-player-accentHover text-black disabled:opacity-40 disabled:cursor-not-allowed"
+            className="p-2.5 rounded-full bg-player-accent hover:bg-player-accentHover text-black shadow-lg shadow-yellow-500/25 disabled:opacity-40 disabled:cursor-not-allowed"
             title={isPlaying ? "Pause" : "Play"}
           >
-            {isPlaying ? <PauseIcon /> : <PlayIcon />}
-          </button>
-
-          <button
-            onClick={stopPlayback}
-            className="p-1.5 rounded hover:bg-white/10"
-            title="Stop"
-            disabled={!state.src}
-          >
-            <StopIcon />
+            {isPlaying ? <PauseIcon width={22} height={22} /> : <PlayIcon width={22} height={22} />}
           </button>
 
           <button
@@ -438,16 +435,18 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
               {state.muted || state.volume === 0 ? <MuteIcon /> : <VolumeIcon />}
             </button>
             {!isMini && (
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={state.muted ? 0 : state.volume}
-                onChange={(e) => commands.setVolume(Number(e.target.value))}
-                className="w-14 accent-player-accent"
-                aria-label="Volume"
-              />
+              <div className="group flex items-center">
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={state.muted ? 0 : state.volume}
+                  onChange={(e) => commands.setVolume(Number(e.target.value))}
+                  className="w-0 opacity-0 group-hover:w-16 group-hover:opacity-100 transition-all duration-200 accent-player-accent"
+                  aria-label="Volume"
+                />
+              </div>
             )}
           </div>
 
@@ -513,6 +512,35 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
             >
               {state.loop === "one" ? <LoopOneIcon /> : <LoopIcon />}
             </button>
+
+            {!isMini && (
+              <div className="relative">
+                <button
+                  onClick={() => setMoreOpen((v) => !v)}
+                  className="p-1.5 rounded hover:bg-white/10 text-white/70"
+                  title="More options"
+                >
+                  ⋯
+                </button>
+                {moreOpen && (
+                  <div
+                    className="absolute bottom-full right-0 mb-1 bg-black/95 border border-white/15 rounded shadow-lg py-1 min-w-[140px]"
+                    onMouseLeave={() => setMoreOpen(false)}
+                  >
+                    <button
+                      onClick={() => {
+                        stopPlayback();
+                        setMoreOpen(false);
+                      }}
+                      disabled={!state.src}
+                      className="block w-full text-left px-3 py-1 text-xs hover:bg-white/10 disabled:opacity-30"
+                    >
+                      ⏹ Stop
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {isVideo && (
               <button

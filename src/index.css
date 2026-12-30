@@ -9,6 +9,10 @@
     height: 100%;
   }
 
+  body {
+    background-color: #0e0e12;
+  }
+
   video::-webkit-media-controls,
   audio::-webkit-media-controls {
     display: none !important;
@@ -23,23 +27,44 @@
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
-}
 
-
-@layer base {
-  body {
-    background-color: #121218;
+  .app-drag {
+    -webkit-app-region: drag;
   }
-}
+  .app-no-drag {
+    -webkit-app-region: no-drag;
+  }
+  .app-no-drag * {
+    -webkit-app-region: no-drag;
+  }
 
+  .app-frame-gradient {
+    position: relative;
+  }
+  .app-frame-gradient::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 2px;
+    border-radius: inherit;
+    background: linear-gradient(
+      135deg,
+      rgba(250, 204, 21, 0.55) 0%,
+      rgba(255, 255, 255, 0.08) 45%,
+      rgba(56, 189, 248, 0.55) 100%
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+  }
 
-/* Electron frameless window drag regions */
-.app-drag {
-  -webkit-app-region: drag;
-}
-.app-no-drag {
-  -webkit-app-region: no-drag;
-}
-.app-no-drag * {
-  -webkit-app-region: no-drag;
+  .elevated-card {
+    background-color: rgba(27, 27, 32, 0.86);
+    backdrop-filter: blur(6px);
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  }
 }

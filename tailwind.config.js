@@ -5,12 +5,14 @@ export default {
     extend: {
       colors: {
         player: {
-          bg: "#141416",
-          surface: "#1c1c1f",
-          border: "#2a2a2f",
-          accent: "#facc15",      // GrabWise gold/yellow
+          frame: "#0e0e12",
+          bg: "#131317",
+          surface: "#1b1b20",
+          surfaceHi: "#22222a",
+          border: "#2a2a33",
+          accent: "#facc15",
           accentHover: "#fde047",
-          blue: "#38bdf8",        // GrabWise sky blue
+          blue: "#38bdf8",
           blueHover: "#7dd3fc",
         },
       },

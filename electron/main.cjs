@@ -64,8 +64,9 @@ ipcMain.handle("remux-to-mp4", async (_event, inputPath) => {
   }
 
   const stat = fs.statSync(inputPath);
-  const cacheKey = `${path.basename(inputPath)}-${stat.size}.mp4`;
+  const cacheKey = `${path.basename(inputPath).replace(/[#%?]/g, "_")}-${stat.size}-v2.mp4`;
   const outPath = path.join(cacheDir, cacheKey);
+  const partPath = `${outPath}.part.mp4`;
 
   if (fs.existsSync(outPath)) {
     return outPath; // already cached
@@ -102,22 +103,26 @@ ipcMain.handle("remux-to-mp4", async (_event, inputPath) => {
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-crf", "20",
-            "-c:a", "copy",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-ac", "2", "-b:a", "192k",
             "-movflags", "+faststart",
-            outPath,
+            partPath,
           ]
         : [
             "-y",
             "-i", inputPath,
-            "-c", "copy",
+            "-c:v", "copy",
+            "-c:a", "aac", "-ac", "2", "-b:a", "192k",
             "-movflags", "+faststart",
-            outPath,
+            partPath,
           ];
 
       execFile("ffmpeg", args, { maxBuffer: 10 * 1024 * 1024 }, (err) => {
         if (err) {
+          fs.rmSync(partPath, { force: true });
           reject(new Error("ffmpeg failed: " + err.message));
         } else {
+          fs.renameSync(partPath, outPath);
           resolve(outPath);
         }
       });

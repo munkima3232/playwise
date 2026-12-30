@@ -32,9 +32,11 @@ export default function App() {
   // Hover-to-reveal + pin state for playlist drawer
   const [pinned, setPinned] = useState(false);
   const [hoveringEdge, setHoveringEdge] = useState(false);
+  const autoPinTimer = useRef<number | null>(null);
   const hoverTimer = useRef<number | null>(null);
 
   const current = playlist[index];
+  const isAudioMode = current?.kind === "audio";
   const isElectron = typeof window !== "undefined" && !!window.playwise;
 
   // Handle "Open With" from OS: file path passed via Electron
@@ -58,6 +60,25 @@ export default function App() {
     };
   }, [isElectron]);
 
+  // Convert the current MKV, however it was selected
+  const remuxing = useRef(new Set<string>());
+  useEffect(() => {
+    if (!isElectron || !window.playwise || !current) return;
+    const { id, src } = current;
+    if (!id.toLowerCase().endsWith(".mkv") || src.endsWith(".mp4")) return;
+    if (remuxing.current.has(id)) return;
+    remuxing.current.add(id);
+    window.playwise
+      .remuxToMp4(id)
+      .then((mp4Path) => {
+        setPlaylist((prev) =>
+          prev.map((it) => (it.id === id ? { ...it, src: "file://" + mp4Path } : it))
+        );
+      })
+      .catch((err) => console.error("MKV remux failed:", err))
+      .finally(() => remuxing.current.delete(id));
+  }, [isElectron, current?.id, current?.src]);
+
   const showDrawer = pinned || hoveringEdge;
 
   const filtered = useMemo(() => {
@@ -79,24 +100,6 @@ export default function App() {
   const handleSelect = async (i: number) => {
     const item = playlist[i];
     if (!item) return;
-
-    const isMkv =
-      item.id.toLowerCase().endsWith(".mkv") ||
-      item.src.toLowerCase().endsWith(".mkv");
-
-    if (isMkv && isElectron && window.playwise) {
-      try {
-        const mp4Path = await window.playwise.remuxToMp4(item.id);
-        const updated: PlaylistItem = { ...item, src: "file://" + mp4Path };
-        setPlaylist((prev) => {
-          const next = [...prev];
-          next[i] = updated;
-          return next;
-        });
-      } catch (err) {
-        console.error("MKV remux failed:", err);
-      }
-    }
 
     setAutoPlay(true);
     setIndex(i);
@@ -250,6 +253,12 @@ export default function App() {
     setIndex(0);
     setQuery("");
     e.target.value = "";
+    // Auto-show the drawer for 3 seconds so the user knows it's there
+    setHoveringEdge(true);
+    if (autoPinTimer.current) window.clearTimeout(autoPinTimer.current);
+    autoPinTimer.current = window.setTimeout(() => {
+      if (!pinned) setHoveringEdge(false);
+    }, 3000);
   };
 
   // --- Right-edge hover reveal ---
@@ -277,16 +286,18 @@ export default function App() {
     };
   }, []);
 
+  const handlePeekClick = () => {
+    setPinned((v) => !v);
+  };
+
   return (
     <div
-      className="h-screen w-screen bg-[#141416] text-white flex flex-col overflow-hidden relative"
+      className="app-frame-gradient h-screen w-screen bg-player-bg text-white flex flex-col overflow-hidden relative shadow-[0_30px_80px_rgba(0,0,0,0.55)]"
       onMouseMove={handleMouseMove}
     >
-      {/* Edge accent frame + corner glows */}
-      <div className="pointer-events-none absolute inset-0 z-0">
-        <div className="absolute inset-0 rounded-none border border-transparent [background:linear-gradient(135deg,rgba(250,204,21,0.35),rgba(56,189,248,0.35),rgba(250,204,21,0.10))_border-box] [-webkit-mask:linear-gradient(#000_0_0)_padding-box,linear-gradient(#000_0_0)] [-webkit-mask-composite:xor] [mask-composite:exclude] p-[1px]" />
-        <div className="absolute -top-24 -left-24 w-[360px] h-[360px] rounded-full bg-yellow-400/15 blur-[90px]" />
-        <div className="absolute -top-24 -right-24 w-[360px] h-[360px] rounded-full bg-sky-400/15 blur-[90px]" />
+      {/* Ambient backdrop glow (behind player) */}
+      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[1200px] h-[760px] rounded-full opacity-60 blur-[56px] [background:radial-gradient(circle,rgba(250,204,21,0.65)_0%,rgba(56,189,248,0.45)_45%,transparent_75%)]" />
       </div>
 
       <div className="relative z-10 flex flex-col h-full w-full">
@@ -295,7 +306,13 @@ export default function App() {
       {/* Top bar */}
       <header className="flex items-center justify-between gap-3 px-4 md:px-6 py-3 border-b border-white/5 shrink-0">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-player-accent text-black flex items-center justify-center shadow-lg shadow-yellow-500/20 shrink-0">
+          <div
+            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 text-black ${
+              isAudioMode
+                ? "bg-player-blue shadow-lg shadow-sky-500/25"
+                : "bg-player-accent shadow-lg shadow-yellow-500/20"
+            }`}
+          >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
               <polygon points="6 4 20 12 6 20 6 4" />
             </svg>
@@ -305,7 +322,7 @@ export default function App() {
               PlayWise
             </h1>
             <span className="text-xs text-player-blue mt-0.5 font-medium">
-              v0.1 · WiseTools
+              {__APP_VERSION__} · WiseTools
             </span>
           </div>
         </div>
@@ -376,11 +393,11 @@ export default function App() {
       </header>
 
       {/* Main area */}
-      <main className="flex-1 min-h-0 flex items-stretch justify-center px-4 md:px-6 py-4 relative">
+      <main className={`flex-1 min-h-0 flex items-stretch justify-center px-4 md:px-6 py-4 relative transition-[padding] duration-200 ${pinned ? "pr-[360px] md:pr-[380px]" : ""}`}>
         <div className="w-full max-w-[1300px] flex flex-col min-h-0">
           {current ? (
             <MediaPlayer
-              key={current.id + index}
+              key={current.src + index}
               item={current}
               playlist={playlist}
               index={index}
@@ -391,9 +408,12 @@ export default function App() {
               }}
             />
           ) : (
-            <div className="flex-1 min-h-0 rounded-2xl border border-white/10 bg-[#1c1c1f] flex flex-col items-center justify-center gap-5 p-8 text-center">
-              <div className="w-20 h-20 rounded-2xl bg-player-accent text-black flex items-center justify-center shadow-lg shadow-yellow-500/20 text-4xl">
-                ▶
+            <div className="flex-1 min-h-0 rounded-2xl border border-white/10 bg-player-surface flex flex-col items-center justify-center gap-5 p-8 text-center">
+              <div className="relative">
+                <div className="absolute inset-0 -m-8 rounded-full bg-player-accent/30 blur-[40px]" />
+                <div className="relative w-20 h-20 rounded-2xl bg-player-accent text-black flex items-center justify-center shadow-lg shadow-yellow-500/30 text-4xl">
+                  ▶
+                </div>
               </div>
               <div className="space-y-1">
                 <div className="text-xl font-semibold">Welcome to PlayWise</div>
@@ -420,6 +440,19 @@ export default function App() {
           )}
         </div>
 
+        {/* Right-edge peek handle — always visible, low opacity */}
+        {!showDrawer && (
+          <button
+            onClick={handlePeekClick}
+            onMouseEnter={() => setHoveringEdge(true)}
+            className="absolute right-0 top-1/2 -translate-y-1/2 z-20 w-7 h-44 rounded-l-lg bg-player-surface/80 hover:bg-player-surface border border-white/10 border-r-0 backdrop-blur-sm text-[10px] font-semibold tracking-widest text-player-blue/80 hover:text-player-blue transition-all flex items-center justify-center"
+            title="Show playlist"
+            style={{ writingMode: "vertical-rl", transform: "translateY(-50%) rotate(180deg)" }}
+          >
+            PLAYLIST{playlist.length > 0 ? ` • ${playlist.length}` : ""}
+          </button>
+        )}
+
         {/* Hover-reveal playlist drawer */}
         <aside
           onMouseEnter={() => {
@@ -432,7 +465,7 @@ export default function App() {
           onMouseLeave={() => {
             if (!pinned) setHoveringEdge(false);
           }}
-          className={`absolute right-4 top-4 bottom-4 w-[340px] bg-[#1c1c1f] border border-white/10 rounded-xl p-3 flex flex-col transition-all duration-200 shadow-2xl shadow-black/50 ${
+          className={`absolute right-4 top-4 bottom-4 w-[340px] bg-player-surface border border-white/10 rounded-xl p-3 flex flex-col transition-all duration-200 shadow-2xl shadow-black/50 ${
             showDrawer
               ? "translate-x-0 opacity-100 pointer-events-auto"
               : "translate-x-[380px] opacity-0 pointer-events-none"
@@ -440,12 +473,30 @@ export default function App() {
         >
           {/* Now Playing mini card */}
           {current && (
-            <div className="mb-2 rounded-lg border border-player-accent/30 bg-gradient-to-br from-player-accent/10 to-transparent p-2 flex items-center gap-2">
-              <div className="w-9 h-9 rounded-md bg-player-accent/20 text-player-accent flex items-center justify-center shrink-0 text-sm">
+            <div
+              className={`mb-2 rounded-lg border p-2 flex items-center gap-2 ${
+                current.kind === "audio"
+                  ? "border-player-blue/40 bg-gradient-to-br from-player-blue/10 to-transparent"
+                  : "border-player-accent/30 bg-gradient-to-br from-player-accent/10 to-transparent"
+              }`}
+            >
+              <div
+                className={`w-9 h-9 rounded-md flex items-center justify-center shrink-0 text-sm ${
+                  current.kind === "audio"
+                    ? "bg-player-blue/20 text-player-blue"
+                    : "bg-player-accent/20 text-player-accent"
+                }`}
+              >
                 {current.kind === "audio" ? "♪" : "▶"}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[10px] uppercase tracking-wider text-player-accent/80 font-semibold">
+                <div
+                  className={`text-[10px] uppercase tracking-wider font-semibold ${
+                    current.kind === "audio"
+                      ? "text-player-blue/90"
+                      : "text-player-accent/80"
+                  }`}
+                >
                   Now playing · {current.kind}
                 </div>
                 <div className="text-xs text-white truncate" title={current.title ?? current.id}>
@@ -535,7 +586,7 @@ export default function App() {
               const active = realIndex === index;
               return (
                 <li key={it.id}>
-                  <div className="relative flex items-center gap-1">
+                  <div className="relative flex items-center gap-1 group">
                     <button
                       onClick={() => handleSelect(realIndex)}
                       onContextMenu={(e) => {
@@ -546,7 +597,9 @@ export default function App() {
                       title="Left-click: play · Right-click: play all from here"
                       className={`flex-1 min-w-0 text-left px-2 py-1.5 rounded text-sm truncate flex items-center gap-2 ${
                         active
-                          ? "bg-player-accent/30 text-white"
+                          ? it.kind === "audio"
+                            ? "bg-player-blue/30 text-white"
+                            : "bg-player-accent/30 text-white"
                           : "hover:bg-white/5 text-white/80"
                       }`}
                     >
@@ -560,6 +613,7 @@ export default function App() {
                         <span className="ml-auto text-[10px] text-amber-300">mkv</span>
                       )}
                     </button>
+                    <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -598,6 +652,7 @@ export default function App() {
                     >
                       ×
                     </button>
+                    </div>
                     {addMenuFor === it.id && (
                       <div className="absolute right-0 top-full mt-1 z-20 bg-[#0e0e12] border border-white/15 rounded-lg shadow-xl p-1 min-w-[160px]">
                         {savedPlaylists.length === 0 && (
