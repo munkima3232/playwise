@@ -22,7 +22,10 @@ function titleFromPath(path: string): string {
   return clean.replace(/\.[^.]+$/, "");
 }
 
-export function filesToPlaylist(files: FileList | File[]): PlaylistItem[] {
+export function filesToPlaylist(
+  files: FileList | File[],
+  getPath?: (file: File) => string
+): PlaylistItem[] {
   const arr = Array.from(files);
   const media = arr.filter((f) => {
     const e = extOf(f.name);
@@ -43,7 +46,7 @@ export function filesToPlaylist(files: FileList | File[]): PlaylistItem[] {
     const ext = extOf(file.name);
     const kind = AUDIO_EXT.includes(ext) ? "audio" : "video";
     return {
-      id: path,
+      id: getPath?.(file) || path,
       kind,
       src: URL.createObjectURL(file),
       title: titleFromPath(path),

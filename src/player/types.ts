@@ -125,6 +125,7 @@ declare global {
         oldPath: string,
         newFileName: string
       ) => Promise<{ ok: boolean; newPath?: string; error?: string }>;
+      deleteFile: (filePath: string) => Promise<{ ok: boolean; error?: string }>;
     };
   }
 }

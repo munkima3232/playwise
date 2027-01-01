@@ -9,10 +9,11 @@ import {
   createPlaylist,
   deletePlaylist,
   addToPlaylist,
+  removeFromPlaylist,
   setPlaylistItems,
 } from "./player/playlistStore";
 import { updateItemIdInSaved } from "./player/playlistStore";
-import { renameKey } from "./player/progressStore";
+import { renameKey, clearSavedTime } from "./player/progressStore";
 import type { SavedPlaylist } from "./player/playlistStore";
 
 const isLikelyMkv = (item: PlaylistItem) =>
@@ -22,6 +23,9 @@ const isLikelyMkv = (item: PlaylistItem) =>
 export default function App() {
   const [playlist, setPlaylist] = useState<PlaylistItem[]>([]);
   const [index, setIndex] = useState(0);
+  // The actually-loaded media. Separate from `playlist[index]` so that
+  // opening another folder/playlist doesn't stop what's playing.
+  const [playingItem, setPlayingItem] = useState<PlaylistItem | null>(null);
   const [query, setQuery] = useState("");
   const [openFileMenu, setOpenFileMenu] = useState(false);
   const [openFolderMenu, setOpenFolderMenu] = useState(false);
@@ -29,6 +33,7 @@ export default function App() {
   const singleInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [autoPlay, setAutoPlay] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const shuffleOrderRef = useRef<number[]>([]);
   const [savedPlaylists, setSavedPlaylists] = useState<SavedPlaylist[]>(() =>
@@ -71,6 +76,7 @@ export default function App() {
         title: name.replace(/\.[^.]+$/, ""),
       };
       setPlaylist([item]);
+      setPlayingItem(item);
       setIndex(0);
       setAutoPlay(true);
     });
@@ -92,6 +98,7 @@ export default function App() {
     window.playwise
       .remuxToMp4(id)
       .then((mp4Path) => {
+        setPlayingItem((p) => (p && p.id === id ? { ...p, src: "file://" + mp4Path } : p));
         setPlaylist((prev) =>
           prev.map((it) => (it.id === id ? { ...it, src: "file://" + mp4Path } : it))
         );
@@ -122,6 +129,7 @@ export default function App() {
 
   const pickSingle = (item: PlaylistItem) => {
     setPlaylist([item]);
+    setPlayingItem(item);
     setIndex(0);
     setQuery("");
     setAutoPlay(true);
@@ -132,6 +140,7 @@ export default function App() {
     if (!item) return;
 
     setAutoPlay(true);
+    setPlayingItem(item);
     setIndex(i);
   };
 
@@ -356,6 +365,33 @@ export default function App() {
     }
   };
 
+  const handleDelete = async (i: number) => {
+    const item = playlist[i];
+    if (!item) return;
+    const label = item.title || item.id;
+    if (!window.confirm(`Delete "${label}"?\n\nThis removes it from the playlist and saved playlists. In Electron the file is moved to Trash.`)) {
+      return;
+    }
+    // Electron: delete the file on disk first. Treat already-gone as success.
+    if (isElectron && window.playwise?.deleteFile) {
+      const res = await window.playwise.deleteFile(item.id);
+      if (!res.ok) {
+        flashToast("Delete failed: " + (res.error ?? "unknown"));
+        return;
+      }
+    }
+    // Remove from current playlist (repairs index if it was playing)
+    removeItem(i);
+    setPlayingItem((p) => (p && p.id === item.id ? null : p));
+    // Prune from every saved playlist
+    for (const pl of getAllPlaylists()) {
+      removeFromPlaylist(pl.id, item.id);
+    }
+    refreshPlaylists();
+    // Drop the resume timestamp
+    clearSavedTime(item.id);
+  };
+
   const autoSaveCurrentIfNeeded = () => {
     if (playlist.length === 0) return;
     // Check if current playlist exactly matches any saved playlist
@@ -414,13 +450,7 @@ export default function App() {
   const onFolder = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const items = filesToPlaylist(files);
-    if (typeof window !== "undefined" && window.playwise?.getPathForFile) {
-      for (let i = 0; i < items.length; i++) {
-        const raw = window.playwise.getPathForFile(files[i]);
-        if (raw) items[i] = { ...items[i], id: raw };
-      }
-    }
+    const items = filesToPlaylist(files, window.playwise?.getPathForFile);
     if (items.length === 0) {
       setDialogInput("");
       setDialog({ mode: "new" });
@@ -528,7 +558,6 @@ export default function App() {
           <input
             ref={singleInputRef}
             type="file"
-            accept="video/mp4,audio/mpeg,.mp4,.mp3"
             className="hidden"
             onChange={onSingleFile}
           />
@@ -721,14 +750,16 @@ export default function App() {
               </div>
             ) : (
             <MediaPlayer
-              key={current.src + index}
-              item={current}
+              key={(playingItem ?? current).src + (playingItem ?? current).id}
+              item={playingItem ?? current}
               playlist={playlist}
               index={index}
               autoPlay={autoPlay}
+              onPlayingChange={setIsPlaying}
               onIndexChange={(i) => {
                 setAutoPlay(true);
                 if (!shuffle) {
+                  setPlayingItem(playlist[i] ?? null);
                   setIndex(i);
                   return;
                 }
@@ -737,10 +768,12 @@ export default function App() {
                 if (isStep) {
                   const dir: 1 | -1 = (i === index + 1) || (index === playlist.length - 1 && i === 0) ? 1 : -1;
                   const next = stepIndex(dir, index);
+                  setPlayingItem(playlist[next] ?? null);
                   setIndex(next);
                 } else {
                   // Explicit jump (e.g. "play from here" / clicking a row)
                   shuffleOrderRef.current = buildShuffleOrder(playlist.length, i);
+                  setPlayingItem(playlist[i] ?? null);
                   setIndex(i);
                 }
               }}
@@ -827,7 +860,28 @@ export default function App() {
                     : "bg-player-accent/20 text-player-accent"
                 }`}
               >
-                {current.kind === "audio" ? "♪" : "▶"}
+                <span
+                  className={`flex items-end gap-[2px] h-4 ${
+                    isPlaying ? "" : "eq-paused"
+                  }`}
+                  aria-label={isPlaying ? "Playing" : "Paused"}
+                >
+                  <span
+                    className={`eq-bar ${
+                      current.kind === "audio" ? "eq-bar--sky" : ""
+                    }`}
+                  />
+                  <span
+                    className={`eq-bar ${
+                      current.kind === "audio" ? "eq-bar--sky" : ""
+                    }`}
+                  />
+                  <span
+                    className={`eq-bar ${
+                      current.kind === "audio" ? "eq-bar--sky" : ""
+                    }`}
+                  />
+                </span>
               </div>
               <div className="min-w-0 flex-1">
                 <div
@@ -1028,7 +1082,17 @@ export default function App() {
                     >
                       ×
                     </button>
-                    </div>
+                                        <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDelete(realIndex);
+                      }}
+                      title="Delete file"
+                      className="text-[9px] px-1 rounded bg-white/5 hover:bg-red-500/30 hover:text-red-300 text-white/60 leading-none"
+                    >
+                      🗑
+                    </button>
+</div>
                     {addMenuFor === it.id && (
                       <div className="absolute right-0 top-full mt-1 z-20 bg-[#0e0e12] border border-white/15 rounded-lg shadow-xl p-1 min-w-[160px]">
                         {savedPlaylists.length === 0 && (

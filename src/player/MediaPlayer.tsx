@@ -71,6 +71,26 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
   const [volBadgeVisible, setVolBadgeVisible] = useState(false);
   const volBadgeTimer = useRef<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [autoAdvance, setAutoAdvance] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem("playwise:autoAdvance");
+      return v === null ? true : v === "1";
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleAutoAdvance = () => {
+    setAutoAdvance((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("playwise:autoAdvance", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
   const hideTimer = useRef<number | null>(null);
 
   const isVideo = state.kind === "video";
@@ -243,6 +263,7 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
   const endedHandledRef = useRef<string | null>(null);
   useEffect(() => {
     if (state.status !== "ended") return;
+    if (!autoAdvance) return;
     if (state.loop === "one") return;
     if (!hasNext) return;
     const key = `${effIndex}`;
@@ -492,16 +513,16 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
             <NextIcon />
           </button>
 
-          <div className="flex items-center gap-1 ml-2">
+          <div className="flex items-center gap-1.5 ml-2 shrink-0">
             <button
               onClick={() => commands.setMuted(!state.muted)}
-              className="p-1.5 rounded hover:bg-white/10"
+              className="p-1.5 rounded hover:bg-white/10 shrink-0"
               title={state.muted ? "Unmute" : "Mute"}
             >
               {state.muted || state.volume === 0 ? <MuteIcon /> : <VolumeIcon />}
             </button>
             {!isMini && (
-              <div className="group flex items-center">
+              <>
                 <input
                   type="range"
                   min={0}
@@ -513,13 +534,13 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
                     if (state.muted && v > 0) commands.setMuted(false);
                     commands.setVolume(v);
                   }}
-                  className="w-0 opacity-0 group-hover:w-16 group-hover:opacity-100 transition-all duration-200 accent-player-accent"
+                  className="w-20 accent-player-accent shrink-0"
                   aria-label="Volume"
                 />
-                <span className="ml-1 px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-xs text-white/80 tabular-nums min-w-[2.5rem] text-right">
+                <span className="px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-xs text-white/80 tabular-nums min-w-[2.5rem] text-right shrink-0">
                   {Math.round((state.muted ? 0 : state.volume) * 100)}%
                 </span>
-              </div>
+              </>
             )}
           </div>
 
@@ -600,6 +621,14 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
                     className="absolute bottom-full right-0 mb-1 bg-black/95 border border-white/15 rounded shadow-lg py-1 min-w-[140px]"
                     onMouseLeave={() => setMoreOpen(false)}
                   >
+                    <button
+                      onClick={toggleAutoAdvance}
+                      className="block w-full text-left px-3 py-1 text-xs hover:bg-white/10 flex items-center gap-2"
+                    >
+                      <span className="w-3 inline-block">{autoAdvance ? "✔" : ""}</span>
+                      Auto-advance
+                    </button>
+                    <div className="border-t border-white/10 my-1" />
                     <button
                       onClick={() => {
                         stopPlayback();

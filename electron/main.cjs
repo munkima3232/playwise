@@ -175,6 +175,26 @@ ipcMain.handle("rename-file", async (_event, oldPath, newFileName) => {
   }
 });
 
+ipcMain.handle("delete-file", async (_event, filePath) => {
+  try {
+    if (!filePath || typeof filePath !== "string") {
+      return { ok: false, error: "Invalid path" };
+    }
+    if (!path.isAbsolute(filePath)) {
+      return { ok: false, error: "Full file path unknown" };
+    }
+    if (!fs.existsSync(filePath)) return { ok: true };
+    await require("electron").shell.trashItem(filePath);
+    return { ok: true };
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      // Already gone — treat as success so the UI can prune stale entries.
+      return { ok: true };
+    }
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
 app.whenReady().then(() => {
   createWindow();
   app.on("activate", () => {
