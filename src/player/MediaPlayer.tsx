@@ -33,12 +33,13 @@ interface MediaPlayerProps {
   index?: number;
   onIndexChange?: (index: number) => void;
   autoPlay?: boolean;
+  onPlayingChange?: (playing: boolean) => void;
 }
 
 const AUTO_HIDE_MS = 2500;
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
-export default function MediaPlayer({ item, playlist, index, onIndexChange, autoPlay }: MediaPlayerProps) {
+export default function MediaPlayer({ item, playlist, index, onIndexChange, autoPlay, onPlayingChange }: MediaPlayerProps) {
   const [state, dispatch] = useReducer(playerReducer, undefined, () =>
     item
       ? {
@@ -67,11 +68,21 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
   const [isPiP, setIsPiP] = useState(false);
   const [isMini, setIsMini] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
+  const [volBadgeVisible, setVolBadgeVisible] = useState(false);
+  const volBadgeTimer = useRef<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const hideTimer = useRef<number | null>(null);
 
   const isVideo = state.kind === "video";
   const isPlaying = state.status === "playing";
+
+  // Notify parent of play state for equalizer UI
+  const playingRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (playingRef.current === isPlaying) return;
+    playingRef.current = isPlaying;
+    onPlayingChange?.(isPlaying);
+  }, [isPlaying, onPlayingChange]);
 
   const effPlaylist: PlaylistItem[] =
     playlist && playlist.length > 0 ? playlist : state.playlist;
@@ -241,6 +252,43 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
     onIndexChange?.(effIndex + 1);
   }, [state.status, state.loop, hasNext, effIndex, onIndexChange]);
 
+  // Player-wide wheel volume (scroll up = louder, scroll down = quieter)
+  useEffect(() => {
+    const isInsidePlaylistOrScrollable = (el: HTMLElement | null): boolean => {
+      let cur: HTMLElement | null = el;
+      while (cur) {
+        if (cur.hasAttribute("data-wheel-ignore")) return true;
+        const style = window.getComputedStyle(cur);
+        const oy = style.overflowY;
+        if (oy === "auto" || oy === "scroll") {
+          // If the element can actually scroll, let it scroll
+          if (cur.scrollHeight > cur.clientHeight + 2) return true;
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (isInsidePlaylistOrScrollable(t)) return;
+
+      const delta = e.deltaY < 0 ? 0.05 : -0.05;
+      const next = Math.min(Math.max(state.volume + delta, 0), 1);
+      if (next !== state.volume) {
+        commands.setVolume(next);
+        if (next > 0 && state.muted) commands.setMuted(false);
+        setVolBadgeVisible(true);
+        if (volBadgeTimer.current) window.clearTimeout(volBadgeTimer.current);
+        volBadgeTimer.current = window.setTimeout(() => {
+          setVolBadgeVisible(false);
+        }, 1500);
+      }
+    };
+    window.addEventListener("wheel", onWheel, { passive: true });
+    return () => window.removeEventListener("wheel", onWheel);
+  }, [state.volume, state.muted, commands]);
+
   // Keyboard shortcuts
   useKeyboardShortcuts({
     onTogglePlay: commands.togglePlay,
@@ -287,6 +335,13 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
       </div>
       )}
 
+      {/* Volume wheel feedback badge (top-right) */}
+      {volBadgeVisible && (
+        <div className="absolute top-3 right-3 z-30 px-3 py-1.5 rounded-lg bg-black/75 backdrop-blur-sm border border-white/15 text-white text-sm font-semibold tabular-nums shadow-lg pointer-events-none">
+          🔊 {Math.round((state.muted ? 0 : state.volume) * 100)}%
+        </div>
+      )}
+
       {/* Surface */}
       <div
         className={`relative bg-black flex items-center justify-center ${
@@ -308,24 +363,35 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
         ) : (
           <>
             <audio ref={mediaRef} className="hidden" preload="metadata" />
-            <div className="flex flex-col items-center justify-center gap-3 p-8 text-center">
+            <div className="flex flex-col items-center justify-center gap-4 p-8 text-center">
               {state.poster ? (
                 <img
                   src={state.poster}
                   alt={state.title ?? "Album art"}
-                  className="w-40 h-40 object-cover rounded-lg shadow-lg"
+                  className="w-40 h-40 object-cover rounded-xl shadow-lg"
                 />
               ) : (
-                <div className="w-40 h-40 rounded-lg bg-white/5 flex items-center justify-center text-4xl">
-                  ♪
+                <div
+                  className="relative w-40 h-40 rounded-xl shadow-lg overflow-hidden flex items-center justify-center"
+                  style={{
+                    background:
+                      "linear-gradient(135deg, #38bdf8 0%, #6366f1 55%, #facc15 100%)",
+                  }}
+                >
+                  <span className="text-6xl font-black text-black/70 select-none">
+                    {(state.title ?? "♪").trim().charAt(0).toUpperCase()}
+                  </span>
+                  <span className="absolute bottom-1.5 right-2 text-xs text-black/60 font-semibold tracking-wider">
+                    MP3
+                  </span>
                 </div>
               )}
-              <div>
-                <div className="font-semibold text-lg">
+              <div className="max-w-[80%]">
+                <div className="font-semibold text-lg truncate">
                   {state.title ?? "Untitled"}
                 </div>
                 {state.artist && (
-                  <div className="text-sm text-white/60">{state.artist}</div>
+                  <div className="text-sm text-white/60 truncate">{state.artist}</div>
                 )}
               </div>
             </div>
@@ -442,10 +508,17 @@ export default function MediaPlayer({ item, playlist, index, onIndexChange, auto
                   max={1}
                   step={0.01}
                   value={state.muted ? 0 : state.volume}
-                  onChange={(e) => commands.setVolume(Number(e.target.value))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (state.muted && v > 0) commands.setMuted(false);
+                    commands.setVolume(v);
+                  }}
                   className="w-0 opacity-0 group-hover:w-16 group-hover:opacity-100 transition-all duration-200 accent-player-accent"
                   aria-label="Volume"
                 />
+                <span className="ml-1 px-1.5 py-0.5 rounded bg-black/40 border border-white/10 text-xs text-white/80 tabular-nums min-w-[2.5rem] text-right">
+                  {Math.round((state.muted ? 0 : state.volume) * 100)}%
+                </span>
               </div>
             )}
           </div>

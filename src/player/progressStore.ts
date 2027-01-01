@@ -52,3 +52,26 @@ export function getLastPlayed(): string | null {
     return null;
   }
 }
+
+/**
+ * Move saved resume time from oldId to newId (called after a file rename).
+ * No-op if no time is saved for oldId.
+ */
+export function renameKey(oldId: string, newId: string) {
+  if (!oldId || !newId || oldId === newId) return;
+  const map = read();
+  if (!(oldId in map)) return;
+  map[newId] = map[oldId];
+  delete map[oldId];
+  write(map);
+
+  // Also update "last played" key if it was this file
+  try {
+    if (localStorage.getItem(LAST_KEY) === oldId) {
+      localStorage.setItem(LAST_KEY, newId);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+

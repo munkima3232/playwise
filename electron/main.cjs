@@ -145,6 +145,36 @@ ipcMain.on("win-close", (e) => {
   win?.close();
 });
 
+ipcMain.handle("rename-file", async (_event, oldPath, newFileName) => {
+  try {
+    if (!oldPath || !newFileName) {
+      return { ok: false, error: "Missing arguments" };
+    }
+    // Basic validation of newFileName
+    if (typeof newFileName !== "string") {
+      return { ok: false, error: "Invalid file name" };
+    }
+    if (newFileName.includes("/") || newFileName.includes("\0")) {
+      return { ok: false, error: "Name contains invalid characters" };
+    }
+    if (!fs.existsSync(oldPath)) {
+      return { ok: false, error: "Source file not found" };
+    }
+    const dir = path.dirname(oldPath);
+    const newPath = path.join(dir, newFileName);
+    if (newPath === oldPath) {
+      return { ok: true, newPath };
+    }
+    if (fs.existsSync(newPath)) {
+      return { ok: false, error: "A file with that name already exists" };
+    }
+    fs.renameSync(oldPath, newPath);
+    return { ok: true, newPath };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : String(err) };
+  }
+});
+
 app.whenReady().then(() => {
   createWindow();
   app.on("activate", () => {

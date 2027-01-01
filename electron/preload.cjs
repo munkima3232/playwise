@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld("playwise", {
   maximize: () => ipcRenderer.send("win-maximize"),
   close: () => ipcRenderer.send("win-close"),
   onOpenFile: (cb) => ipcRenderer.on("open-file", (_e, path) => cb(path)),
+  renameFile: (oldPath, newFileName) => ipcRenderer.invoke("rename-file", oldPath, newFileName),
 });

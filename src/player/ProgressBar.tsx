@@ -114,7 +114,7 @@ export default function ProgressBar({
 
         {/* Scrubber thumb */}
         <div
-          className="absolute -translate-x-1/2 rounded-full bg-white shadow"
+          className="absolute -translate-x-1/2 rounded-full bg-player-accent shadow shadow-yellow-500/40 ring-1 ring-black/30"
           style={{
             left: `${playedPct}%`,
             width: dragging ? 14 : 12,

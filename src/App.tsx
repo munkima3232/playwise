@@ -11,6 +11,8 @@ import {
   addToPlaylist,
   setPlaylistItems,
 } from "./player/playlistStore";
+import { updateItemIdInSaved } from "./player/playlistStore";
+import { renameKey } from "./player/progressStore";
 import type { SavedPlaylist } from "./player/playlistStore";
 
 const isLikelyMkv = (item: PlaylistItem) =>
@@ -21,13 +23,30 @@ export default function App() {
   const [playlist, setPlaylist] = useState<PlaylistItem[]>([]);
   const [index, setIndex] = useState(0);
   const [query, setQuery] = useState("");
+  const [openFileMenu, setOpenFileMenu] = useState(false);
+  const [openFolderMenu, setOpenFolderMenu] = useState(false);
+  const inputModeRef = useRef<"replace" | "add" | "add-new-saved">("replace");
+  const singleInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [autoPlay, setAutoPlay] = useState(false);
   const [shuffle, setShuffle] = useState(false);
-  const originalOrderRef = useRef<PlaylistItem[] | null>(null);
+  const shuffleOrderRef = useRef<number[]>([]);
   const [savedPlaylists, setSavedPlaylists] = useState<SavedPlaylist[]>(() =>
     getAllPlaylists()
   );
   const [addMenuFor, setAddMenuFor] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | null>(null);
+  const [dialog, setDialog] = useState<
+    | { mode: "new" }
+    | { mode: "save" }
+    | { mode: "delete"; id: string; name: string }
+    | { mode: "new-for-item"; item: PlaylistItem }
+    | null
+  >(null);
+  const [dialogInput, setDialogInput] = useState("");
 
   // Hover-to-reveal + pin state for playlist drawer
   const [pinned, setPinned] = useState(false);
@@ -119,38 +138,29 @@ export default function App() {
   const refreshPlaylists = () => setSavedPlaylists(getAllPlaylists());
 
   const handleNewPlaylist = () => {
-    const name = window.prompt("Playlist name:");
-    if (!name || !name.trim()) return;
-    createPlaylist(name.trim());
-    refreshPlaylists();
+    setDialogInput("");
+    setDialog({ mode: "new" });
   };
 
   const handleSaveCurrent = () => {
     if (playlist.length === 0) {
-      alert("Open a file or folder first.");
+      setDialogInput("");
+      setDialog({ mode: "new" });
       return;
     }
-    const name = window.prompt("Save current playlist as:");
-    if (!name || !name.trim()) return;
-    const pl = createPlaylist(name.trim());
-    setPlaylistItems(pl.id, playlist);
-    refreshPlaylists();
+    setDialogInput("");
+    setDialog({ mode: "save" });
   };
 
   const handleLoadSaved = (pl: SavedPlaylist) => {
-    if (pl.items.length === 0) {
-      alert("This playlist is empty.");
-      return;
-    }
+    if (pl.items.length === 0) return;
     setPlaylist(pl.items);
     setIndex(0);
     setQuery("");
   };
 
-  const handleDeleteSaved = (id: string) => {
-    if (!window.confirm("Delete this saved playlist?")) return;
-    deletePlaylist(id);
-    refreshPlaylists();
+  const handleDeleteSaved = (id: string, name: string) => {
+    setDialog({ mode: "delete", id, name });
   };
 
   const handleAddToPlaylist = (targetId: string, item: PlaylistItem) => {
@@ -160,40 +170,157 @@ export default function App() {
   };
 
   const handleAddToNewPlaylist = (item: PlaylistItem) => {
-    const name = window.prompt("New playlist name:");
-    if (!name || !name.trim()) return;
-    const pl = createPlaylist(name.trim());
-    addToPlaylist(pl.id, item);
-    refreshPlaylists();
+    setDialogInput("");
+    setDialog({ mode: "new-for-item", item });
     setAddMenuFor(null);
+  };
+
+  const flashToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
+  };
+
+  const startEdit = (item: PlaylistItem) => {
+    setEditingId(item.id);
+    // Strip extension for editing
+    const base = (item.title ?? item.id).replace(/\.[^.]+$/, "");
+    setEditingTitle(base);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditingTitle("");
+  };
+
+  const saveEdit = async (item: PlaylistItem) => {
+    const newBase = editingTitle.trim();
+    if (!newBase) { cancelEdit(); return; }
+    const oldId = item.id;
+    const oldBase = (item.title ?? oldId).replace(/\.[^.]+$/, "");
+    if (newBase === oldBase) { cancelEdit(); return; }
+
+    // Preserve extension
+    const extMatch = oldId.match(/\.[^.]+$/);
+    const ext = extMatch ? extMatch[0] : "";
+    const newFileName = newBase + ext;
+
+    // Is this a filesystem path (Electron)?
+    const isElectronPath = isElectron && window.playwise?.renameFile;
+    let newId = oldId;
+
+    if (isElectronPath) {
+      const res = await window.playwise!.renameFile(oldId, newFileName);
+      if (!res.ok) {
+        flashToast("Rename failed: " + (res.error ?? "unknown"));
+        return;
+      }
+      newId = res.newPath ?? oldId;
+    }
+
+    // Update playlist item
+    setPlaylist((prev) =>
+      prev.map((it) =>
+        it.id === oldId ? { ...it, id: newId, title: newBase } : it
+      )
+    );
+    // Update saved playlists
+    updateItemIdInSaved(oldId, newId, newBase);
+    // Move resume timestamp
+    renameKey(oldId, newId);
+    // If the active item was renamed, keep pointing at the same file
+    if (current?.id === oldId) {
+      // active item id changed but index stays the same
+      // (current is derived from playlist+index — will reflect on next render)
+    }
+    cancelEdit();
+  };
+
+  const handleTitleKeyDown = (e: React.KeyboardEvent, item: PlaylistItem) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void saveEdit(item);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      cancelEdit();
+    }
+  };
+
+  const handleDialogConfirm = () => {
+    if (!dialog) return;
+    if (dialog.mode === "new") {
+      const name = dialogInput.trim();
+      if (name) {
+        createPlaylist(name);
+        refreshPlaylists();
+      }
+    } else if (dialog.mode === "save") {
+      const name = dialogInput.trim();
+      if (name) {
+        const pl = createPlaylist(name);
+        setPlaylistItems(pl.id, playlist);
+        refreshPlaylists();
+      }
+    } else if (dialog.mode === "delete") {
+      deletePlaylist(dialog.id);
+      refreshPlaylists();
+    } else if (dialog.mode === "new-for-item") {
+      const name = dialogInput.trim();
+      if (name) {
+        const pl = createPlaylist(name);
+        addToPlaylist(pl.id, dialog.item);
+        refreshPlaylists();
+      }
+    }
+    setDialog(null);
+    setDialogInput("");
+  };
+
+  const handleDialogCancel = () => {
+    setDialog(null);
+    setDialogInput("");
+  };
+
+  const buildShuffleOrder = (len: number, startIdx: number): number[] => {
+    // current item stays first in the playback order, rest is shuffled
+    const rest: number[] = [];
+    for (let i = 0; i < len; i++) {
+      if (i !== startIdx) rest.push(i);
+    }
+    for (let i = rest.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [rest[i], rest[j]] = [rest[j], rest[i]];
+    }
+    return [startIdx, ...rest];
   };
 
   const toggleShuffle = () => {
     if (!shuffle) {
-      originalOrderRef.current = playlist;
-      if (playlist.length <= 1) {
-        setShuffle(true);
-        return;
-      }
-      const currentItem = playlist[index];
-      const rest = playlist.filter((_, i) => i !== index);
-      for (let i = rest.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [rest[i], rest[j]] = [rest[j], rest[i]];
-      }
-      const newList = [currentItem, ...rest];
-      setPlaylist(newList);
-      setIndex(0);
+      shuffleOrderRef.current = buildShuffleOrder(playlist.length, index);
       setShuffle(true);
     } else {
-      const currentItem = playlist[index];
-      const restored = originalOrderRef.current ?? playlist;
-      const newIdx = restored.findIndex((it) => it.id === currentItem?.id);
-      setPlaylist(restored);
-      setIndex(newIdx >= 0 ? newIdx : 0);
-      originalOrderRef.current = null;
+      shuffleOrderRef.current = [];
       setShuffle(false);
     }
+    // Note: playlist order is intentionally NOT changed. Current item keeps playing.
+  };
+
+  // Compute next/prev index according to current shuffle state
+  const stepIndex = (direction: 1 | -1, from: number): number => {
+    if (playlist.length === 0) return from;
+    if (!shuffle) {
+      const next = from + direction;
+      if (next < 0) return playlist.length - 1;
+      if (next >= playlist.length) return 0;
+      return next;
+    }
+    const order = shuffleOrderRef.current.length
+      ? shuffleOrderRef.current
+      : buildShuffleOrder(playlist.length, from);
+    const pos = order.indexOf(from);
+    if (pos === -1) return from;
+    const nextPos = (pos + direction + order.length) % order.length;
+    return order[nextPos];
   };
 
   const moveItem = (from: number, to: number) => {
@@ -229,6 +356,44 @@ export default function App() {
     }
   };
 
+  const autoSaveCurrentIfNeeded = () => {
+    if (playlist.length === 0) return;
+    // Check if current playlist exactly matches any saved playlist
+    const saved = getAllPlaylists();
+    const match = saved.find(
+      (pl) =>
+        pl.items.length === playlist.length &&
+        pl.items.every((it, i) => it.id === playlist[i]?.id)
+    );
+    if (match) return; // already saved, nothing to do
+    const ts = new Date();
+    const name = `Auto-saved ${ts.toISOString().slice(0, 16).replace("T", " ")}`;
+    const pl = createPlaylist(name);
+    setPlaylistItems(pl.id, playlist);
+    refreshPlaylists();
+  };
+
+  const handleSingleFileWithMode = (item: PlaylistItem) => {
+    const mode = inputModeRef.current;
+    if (mode === "replace") {
+      autoSaveCurrentIfNeeded();
+      pickSingle(item);
+    } else if (mode === "add") {
+      if (playlist.some((it) => it.id === item.id)) {
+        // already in list, skip
+        return;
+      }
+      setPlaylist((prev) => [...prev, item]);
+    } else {
+      // add-new-saved
+      const ts = new Date();
+      const name = `New playlist ${ts.toISOString().slice(0, 16).replace("T", " ")}`;
+      const pl = createPlaylist(name);
+      addToPlaylist(pl.id, item);
+      refreshPlaylists();
+    }
+  };
+
   const onSingleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -237,7 +402,7 @@ export default function App() {
       typeof window !== "undefined" && window.playwise?.getPathForFile
         ? window.playwise.getPathForFile(file)
         : (file as any)?.path;
-    pickSingle({
+    handleSingleFileWithMode({
       id: realPath || file.name,
       kind,
       src: URL.createObjectURL(file),
@@ -257,19 +422,39 @@ export default function App() {
       }
     }
     if (items.length === 0) {
-      alert("No supported media files found in that folder.");
+      setDialogInput("");
+      setDialog({ mode: "new" });
+      e.target.value = "";
       return;
     }
-    setPlaylist(items);
-    setIndex(0);
-    setQuery("");
+
+    const mode = inputModeRef.current;
+    if (mode === "replace") {
+      autoSaveCurrentIfNeeded();
+      setPlaylist(items);
+      setIndex(0);
+      setQuery("");
+      // Auto-show drawer for 3 seconds
+      setHoveringEdge(true);
+      if (autoPinTimer.current) window.clearTimeout(autoPinTimer.current);
+      autoPinTimer.current = window.setTimeout(() => {
+        if (!pinned) setHoveringEdge(false);
+      }, 3000);
+    } else if (mode === "add") {
+      setPlaylist((prev) => {
+        const existing = new Set(prev.map((it) => it.id));
+        const fresh = items.filter((it) => !existing.has(it.id));
+        return [...prev, ...fresh];
+      });
+    } else {
+      // add-new-saved
+      const ts = new Date();
+      const name = `Folder ${ts.toISOString().slice(0, 16).replace("T", " ")}`;
+      const pl = createPlaylist(name);
+      setPlaylistItems(pl.id, items);
+      refreshPlaylists();
+    }
     e.target.value = "";
-    // Auto-show the drawer for 3 seconds so the user knows it's there
-    setHoveringEdge(true);
-    if (autoPinTimer.current) window.clearTimeout(autoPinTimer.current);
-    autoPinTimer.current = window.setTimeout(() => {
-      if (!pinned) setHoveringEdge(false);
-    }, 3000);
   };
 
   // --- Right-edge hover reveal ---
@@ -338,27 +523,142 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label className="px-3 py-1.5 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-white text-sm font-medium cursor-pointer border border-white/10">
-            Open file
-            <input
-              type="file"
-              accept="video/mp4,audio/mpeg,.mp4,.mp3"
-              className="hidden"
-              onChange={onSingleFile}
-            />
-          </label>
-          <label className="px-3 py-1.5 rounded-lg bg-player-blue hover:bg-player-blueHover text-black font-semibold text-sm cursor-pointer shadow-md shadow-sky-500/20">
-            Open folder
-            <input
-              type="file"
-              className="hidden"
-              // @ts-expect-error non-standard, supported in Chromium/Firefox
-              webkitdirectory=""
-              multiple
-              onChange={onFolder}
-            />
-          </label>
+        <div className="flex items-center gap-2 relative">
+          {/* hidden inputs used by all modes */}
+          <input
+            ref={singleInputRef}
+            type="file"
+            accept="video/mp4,audio/mpeg,.mp4,.mp3"
+            className="hidden"
+            onChange={onSingleFile}
+          />
+          <input
+            ref={folderInputRef}
+            type="file"
+            className="hidden"
+            // @ts-expect-error non-standard, supported in Chromium/Firefox
+            webkitdirectory=""
+            multiple
+            onChange={onFolder}
+          />
+
+          {/* Open file split button */}
+          <div className="relative">
+            <div className="flex rounded-lg overflow-hidden border border-white/10">
+              <button
+                onClick={() => {
+                  inputModeRef.current = "replace";
+                  singleInputRef.current?.click();
+                }}
+                className="px-3 py-1.5 bg-zinc-700 hover:bg-zinc-600 text-white text-sm font-medium"
+              >
+                Open file
+              </button>
+              <button
+                onClick={() => setOpenFileMenu((v) => !v)}
+                className="px-1.5 py-1.5 bg-zinc-700 hover:bg-zinc-600 text-white text-sm"
+                title="More open options"
+              >
+                ▾
+              </button>
+            </div>
+            {openFileMenu && (
+              <div
+                className="absolute right-0 top-full mt-1 z-40 bg-black/95 border border-white/15 rounded shadow-lg py-1 min-w-[200px]"
+                onMouseLeave={() => setOpenFileMenu(false)}
+              >
+                <button
+                  onClick={() => {
+                    setOpenFileMenu(false);
+                    inputModeRef.current = "replace";
+                    singleInputRef.current?.click();
+                  }}
+                  className="block w-full text-left px-3 py-1.5 text-xs hover:bg-white/10 text-white"
+                >
+                  Replace current
+                </button>
+                <button
+                  onClick={() => {
+                    setOpenFileMenu(false);
+                    inputModeRef.current = "add";
+                    singleInputRef.current?.click();
+                  }}
+                  className="block w-full text-left px-3 py-1.5 text-xs hover:bg-white/10 text-white"
+                >
+                  Add to current playlist
+                </button>
+                <button
+                  onClick={() => {
+                    setOpenFileMenu(false);
+                    inputModeRef.current = "add-new-saved";
+                    singleInputRef.current?.click();
+                  }}
+                  className="block w-full text-left px-3 py-1.5 text-xs hover:bg-white/10 text-player-accent"
+                >
+                  Add to new saved playlist…
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Open folder split button */}
+          <div className="relative">
+            <div className="flex rounded-lg overflow-hidden border border-player-blue/40">
+              <button
+                onClick={() => {
+                  inputModeRef.current = "replace";
+                  folderInputRef.current?.click();
+                }}
+                className="px-3 py-1.5 bg-player-blue hover:bg-player-blueHover text-black font-semibold text-sm"
+              >
+                Open folder
+              </button>
+              <button
+                onClick={() => setOpenFolderMenu((v) => !v)}
+                className="px-1.5 py-1.5 bg-player-blue hover:bg-player-blueHover text-black font-semibold text-sm"
+                title="More open options"
+              >
+                ▾
+              </button>
+            </div>
+            {openFolderMenu && (
+              <div
+                className="absolute right-0 top-full mt-1 z-40 bg-black/95 border border-white/15 rounded shadow-lg py-1 min-w-[220px]"
+                onMouseLeave={() => setOpenFolderMenu(false)}
+              >
+                <button
+                  onClick={() => {
+                    setOpenFolderMenu(false);
+                    inputModeRef.current = "replace";
+                    folderInputRef.current?.click();
+                  }}
+                  className="block w-full text-left px-3 py-1.5 text-xs hover:bg-white/10 text-white"
+                >
+                  Replace current
+                </button>
+                <button
+                  onClick={() => {
+                    setOpenFolderMenu(false);
+                    inputModeRef.current = "add";
+                    folderInputRef.current?.click();
+                  }}
+                  className="block w-full text-left px-3 py-1.5 text-xs hover:bg-white/10 text-white"
+                >
+                  Add to current playlist
+                </button>
+                <button
+                  onClick={() => {
+                    setOpenFolderMenu(false);
+                    inputModeRef.current = "add-new-saved";
+                    folderInputRef.current?.click();
+                  }}
+                  className="block w-full text-left px-3 py-1.5 text-xs hover:bg-white/10 text-player-accent"
+                >
+                  Add to new saved playlist…
+                </button>
+              </div>
+            )}
+          </div>
           {playlist.length > 0 && (
             <button
               onClick={() => {
@@ -428,7 +728,21 @@ export default function App() {
               autoPlay={autoPlay}
               onIndexChange={(i) => {
                 setAutoPlay(true);
-                setIndex(i);
+                if (!shuffle) {
+                  setIndex(i);
+                  return;
+                }
+                // Shuffle is on: if i is "index + 1" (next) or "index - 1" (prev) or "0" (wrap from end) treat as step
+                const isStep = i === index + 1 || i === index - 1 || (index === playlist.length - 1 && i === 0) || (index === 0 && i === playlist.length - 1);
+                if (isStep) {
+                  const dir: 1 | -1 = (i === index + 1) || (index === playlist.length - 1 && i === 0) ? 1 : -1;
+                  const next = stepIndex(dir, index);
+                  setIndex(next);
+                } else {
+                  // Explicit jump (e.g. "play from here" / clicking a row)
+                  shuffleOrderRef.current = buildShuffleOrder(playlist.length, i);
+                  setIndex(i);
+                }
               }}
             />
             )}
@@ -586,7 +900,7 @@ export default function App() {
                       <span className="text-white/40">({pl.items.length})</span>
                     </button>
                     <button
-                      onClick={() => handleDeleteSaved(pl.id)}
+                      onClick={() => handleDeleteSaved(pl.id, pl.name)}
                       className="text-[10px] px-1.5 py-0.5 rounded hover:bg-red-500/20 text-red-300/70"
                       title="Delete saved playlist"
                     >
@@ -598,13 +912,29 @@ export default function App() {
             )}
           </div>
 
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter…"
-            className="mb-2 px-2 py-1 rounded bg-white/5 border border-white/10 text-sm outline-none focus:border-player-accent"
-          />
+          <div className="relative mb-1">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search…"
+              className="w-full px-2 py-1 pr-7 rounded bg-white/5 border border-white/10 text-sm outline-none focus:border-player-accent"
+            />
+            {query && (
+              <button
+                onClick={() => setQuery("")}
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-5 h-5 rounded hover:bg-white/10 text-white/50 hover:text-white text-xs"
+                title="Clear search"
+              >
+                ×
+              </button>
+            )}
+          </div>
+          {query.trim() && (
+            <div className="mb-2 text-[11px] text-white/40">
+              {filtered.length} match{filtered.length === 1 ? "" : "es"}
+            </div>
+          )}
 
           <ul className="space-y-1 overflow-auto no-scrollbar flex-1">
             {filtered.map((it) => {
@@ -632,9 +962,29 @@ export default function App() {
                       <span className="text-[10px] uppercase px-1 rounded bg-white/10 text-white/60">
                         {it.kind}
                       </span>
-                      <span className="truncate">
-                        {realIndex + 1}. {it.title ?? it.id}
-                      </span>
+                      {editingId === it.id ? (
+                        <input
+                          autoFocus
+                          type="text"
+                          value={editingTitle}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => handleTitleKeyDown(e, it)}
+                          onBlur={() => void saveEdit(it)}
+                          className="flex-1 min-w-0 px-1 py-0.5 rounded bg-white/10 border border-player-accent/60 text-white text-sm outline-none"
+                        />
+                      ) : (
+                        <span
+                          className="truncate"
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            startEdit(it);
+                          }}
+                          title="Double-click to edit title (file on disk renames in Electron)"
+                        >
+                          {realIndex + 1}. {it.title ?? it.id}
+                        </span>
+                      )}
                       {isLikelyMkv(it) && (
                         <span className="ml-auto text-[10px] text-amber-300">mkv</span>
                       )}
@@ -710,6 +1060,64 @@ export default function App() {
           </ul>
         </aside>
       </main>
+
+      {/* Playlist dialog (replaces window.prompt/confirm in Electron) */}
+      {toast && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-black/85 border border-red-500/40 text-red-200 text-sm shadow-lg">
+          {toast}
+        </div>
+      )}
+      {dialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+          <div className="bg-player-surface border border-white/15 rounded-xl shadow-2xl w-[min(92vw,360px)] p-4">
+            <h3 className="text-white font-semibold mb-2 text-sm">
+              {dialog.mode === "new" && "New playlist"}
+              {dialog.mode === "save" && "Save current playlist as"}
+              {dialog.mode === "delete" && "Delete playlist"}
+              {dialog.mode === "new-for-item" && "New playlist (add item)"}
+            </h3>
+            {(dialog.mode === "new" ||
+              dialog.mode === "save" ||
+              dialog.mode === "new-for-item") && (
+              <input
+                autoFocus
+                type="text"
+                value={dialogInput}
+                onChange={(e) => setDialogInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleDialogConfirm();
+                  if (e.key === "Escape") handleDialogCancel();
+                }}
+                placeholder="Playlist name"
+                className="w-full px-2 py-1.5 rounded bg-white/5 border border-white/10 text-sm outline-none focus:border-player-accent text-white"
+              />
+            )}
+            {dialog.mode === "delete" && (
+              <p className="text-sm text-white/70 mb-3">
+                Delete <b className="text-white">“{dialog.name}”</b>? This cannot be undone.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 mt-3">
+              <button
+                onClick={handleDialogCancel}
+                className="px-3 py-1.5 rounded bg-white/5 hover:bg-white/10 text-white/70 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDialogConfirm}
+                className={`px-3 py-1.5 rounded text-sm font-medium ${
+                  dialog.mode === "delete"
+                    ? "bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/40"
+                    : "bg-player-accent hover:bg-player-accentHover text-black"
+                }`}
+              >
+                {dialog.mode === "delete" ? "Delete" : "Create"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       </div>
     </div>
   );

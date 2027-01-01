@@ -90,3 +90,25 @@ export function setPlaylistItems(id: string, items: PlaylistItem[]) {
   p.updatedAt = Date.now();
   write(list);
 }
+
+/**
+ * Update an item inside every saved playlist: change its id (path) and title.
+ * Called after a file is renamed on disk so saved playlists keep pointing to the
+ * correct file.
+ */
+export function updateItemIdInSaved(oldId: string, newId: string, newTitle?: string) {
+  const list = read();
+  let changed = false;
+  for (const pl of list) {
+    for (const it of pl.items) {
+      if (it.id === oldId) {
+        it.id = newId;
+        if (newTitle !== undefined) it.title = newTitle;
+        changed = true;
+      }
+    }
+    if (changed) pl.updatedAt = Date.now();
+  }
+  if (changed) write(list);
+}
+

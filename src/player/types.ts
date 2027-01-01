@@ -121,6 +121,10 @@ declare global {
       maximize: () => void;
       close: () => void;
       onOpenFile: (cb: (path: string) => void) => (() => void) | void;
+      renameFile: (
+        oldPath: string,
+        newFileName: string
+      ) => Promise<{ ok: boolean; newPath?: string; error?: string }>;
     };
   }
 }
