@@ -193,7 +193,7 @@ export default function App() {
   const startEdit = (item: PlaylistItem) => {
     setEditingId(item.id);
     // Strip extension for editing
-    const base = (item.title ?? item.id).replace(/\.[^.]+$/, "");
+    const base = item.title ?? item.id.replace(/\.[^.]+$/, "");
     setEditingTitle(base);
   };
 
@@ -206,7 +206,7 @@ export default function App() {
     const newBase = editingTitle.trim();
     if (!newBase) { cancelEdit(); return; }
     const oldId = item.id;
-    const oldBase = (item.title ?? oldId).replace(/\.[^.]+$/, "");
+    const oldBase = item.title ?? oldId.replace(/\.[^.]+$/, "");
     if (newBase === oldBase) { cancelEdit(); return; }
 
     // Preserve extension
@@ -227,6 +227,7 @@ export default function App() {
       newId = res.newPath ?? oldId;
     }
 
+    setPlayingItem((p) => (p && p.id === oldId ? { ...p, id: newId, title: newBase } : p));
     // Update playlist item
     setPlaylist((prev) =>
       prev.map((it) =>
@@ -1083,6 +1084,16 @@ export default function App() {
                       ×
                     </button>
                                         <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startEdit(it);
+                      }}
+                      title="Rename file"
+                      className="text-[11px] px-1 rounded bg-white/5 hover:bg-player-accent/30 text-white/60 leading-none"
+                    >
+                      ✎
+                    </button>
+                    <button
                       onClick={(e) => {
                         e.stopPropagation();
                         void handleDelete(realIndex);
